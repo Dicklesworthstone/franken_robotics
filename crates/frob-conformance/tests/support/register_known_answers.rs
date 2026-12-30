@@ -187,7 +187,7 @@ pub struct RegisterKaBinding {
 impl RegisterKaBinding {
     /// Evaluate this row against `root`, distinguishing real passes, honest `Unbound` rows whose
     /// pinning implementation is absent (`KA-868`/N40-08, `KA-869`/N40-08,
-    /// `KA-873`/N40-11, `KA-878`/N40-35), and real failures. `KA-863`/N40-05 and `KA-866`/N40-07
+    /// `KA-873`/N40-11), and real failures. `KA-863`/N40-05, `KA-866`/N40-07 and `KA-878`/N40-35
     /// are bound live.
     #[must_use]
     pub fn eval_checked(&self, root: &Path) -> RowEval {
@@ -1657,17 +1657,14 @@ pub fn eval_ka_877(root: &Path) -> Result<String, String> {
 }
 
 /// Evaluate `KA-878` (`N40-35`, the 6 key owner-input questions and 7 all-defaults limits)
-/// honestly against `root`:
+/// against `root`:
 /// 1. Parses `root/registries/open.toml` live via `exit::open::load_register(root)` and verifies
 ///    every one of the 6 key owner questions (`OPEN-SPARK-1`:M0, `OPEN-SPARK-2`:M0,
 ///    `OPEN-PROG-4`:M1, `OPEN-PROG-2`:M2, `OPEN-CORTEX-1`:M3, `OPEN-PROG-1`:M0+M7-freeze) plus
 ///    all 7 `ALL_DEFAULTS_LIMITS`. Shifting any due milestone (even with count unchanged at 6)
 ///    immediately returns `RowEval::Fail`.
-/// 2. If `[[owner_input]]` is present in `root/registries/open.toml`, verifies its exact 6-row
-///    due schedule too (failing immediately on a shifted calendar milestone).
-/// 3. While open pinning bead `N40-35` (`frob-n40-35-jomc`: `[[owner_input]]` +
-///    `crates/frob-conformance/src/exit/owner_input.rs`) is absent, honestly reports
-///    `RowEval::Unbound` rather than fabricating a pass.
+/// 2. Verifies the due schedule of the same six questions in the owner-input calendar
+///    (`[[owner_input]]`), failing on a shifted calendar milestone and on a missing calendar.
 #[must_use]
 pub fn eval_ka_878_checked(root: &Path) -> RowEval {
     let open_reg = match open::load_register(root) {
@@ -1688,22 +1685,12 @@ pub fn eval_ka_878_checked(root: &Path) -> RowEval {
         Err(e) => return RowEval::Fail(format!("read `{OPEN_PATH}`: {e}")),
     };
     match register_ka::validate_owner_input_calendar_toml(&raw_open) {
-        Err(e) => return RowEval::Fail(e),
-        Ok(Some(_))
-            if root
-                .join("crates/frob-conformance/src/exit/owner_input.rs")
-                .is_file() =>
-        {
-            return RowEval::Pass(live_summary);
-        }
-        Ok(Some(_)) | Ok(None) => {}
-    }
-    RowEval::Unbound {
-        bead: "N40-35",
-        detail: format!(
-            "N40-35 (frob-n40-35-jomc) owner-input calendar (`[[owner_input]]` & `exit/owner_input.rs`) absent under `{}`; live `{OPEN_PATH}` verified ({live_summary})",
+        Err(e) => RowEval::Fail(e),
+        Ok(Some(_)) => RowEval::Pass(live_summary),
+        Ok(None) => RowEval::Fail(format!(
+            "`{OPEN_PATH}` under `{}` has no `[[owner_input]]` calendar",
             root.display()
-        ),
+        )),
     }
 }
 

@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 
 //! Integration tests for `N41-03`: the open-question register (`registries/open.toml`,
-//! schema `frob.open/1`), all nine loader rules, append-only `registries/open.lock`,
+//! schema `frob.open/1`), the loader rules, append-only `registries/open.lock`,
 //! default-ADR writer, `due(Mn)` query (including `per-row` obligation tracking),
 //! `defaults-product` (`K41-16`, `K41-17`), deterministic Markdown printout
 //! (`docs/delivery/open-questions.md`), and the compiled `open_questions` example target.
@@ -25,6 +25,9 @@ use frob_conformance::exit::open::{
     defaults_product, due, load_register, load_register_with_options, parse_and_validate_bytes,
     render_open_lock, render_open_questions_markdown, render_open_toml, run_cli, take_default,
     workspace_root,
+};
+use frob_conformance::exit::review::{
+    AttachedCheckEntry, AttachedCheckStatus, execute_attached_check,
 };
 use frob_conformance::reasons::HarnessReason;
 use frob_core::json::{Limits, admit};
@@ -474,6 +477,16 @@ status = "open"
     let commentary_in_note = commentary_in_deadline.replace(
         "deadline = \"M3; M4 needs the answer on its first day\"",
         "deadline = \"M3\"\nasked_at = \"M2\"\nnote = \"M4 needs the answer on its first day\"",
+    );
+    // An open question of the owner also needs its place in the calendar (rule 10).
+    let err_k = parse_and_validate_bytes(commentary_in_note.as_bytes(), OPEN_PATH, None, &no_io)
+        .expect_err("a question the owner is never asked must fail");
+    assert_eq!(
+        (err_k.rule, err_k.row.as_deref()),
+        (10, Some("OPEN-CORTEX-1"))
+    );
+    let commentary_in_note = format!(
+        "{commentary_in_note}\n[[owner_input]]\nmilestone = \"M3\"\nquestion = \"OPEN-CORTEX-1\"\nask = \"Which envelope?\"\ncost_of_default = \"No family policy exists\"\n"
     );
     let reg_ok = parse_and_validate_bytes(commentary_in_note.as_bytes(), OPEN_PATH, None, &no_io)
         .expect("deadline M3 with commentary in note must load");
@@ -1257,4 +1270,57 @@ fn open_questions_example_target() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     assert_eq!(run_cli(&[], &mut out, &mut err), Err(2));
+}
+
+#[test]
+fn owner_calendar_runs_in_the_exit_runner() {
+    // N40-35: the exit runner starts the compiled subcommand and propagates the questions it blocks on.
+    let raw = fs::read_to_string(fixture_conforming_path()).expect("read conforming.toml");
+    let root = seed_scratch_workspace("calendar-runner", &raw);
+    fs::copy(
+        workspace_root().join("registries/gates.toml"),
+        root.join("registries/gates.toml"),
+    )
+    .expect("copy gates.toml");
+    let entry = AttachedCheckEntry {
+        id: "owner-calendar".to_owned(),
+        owner: "N40-35".to_owned(),
+        step: 10,
+        command: format!(
+            "{} calendar",
+            find_or_build_open_questions_example().display()
+        ),
+        since: Milestone::M0,
+        after: None,
+    };
+    let blocked = |exit| -> Vec<String> {
+        let run = execute_attached_check(&root, exit, &entry);
+        assert!(
+            !matches!(run.status, AttachedCheckStatus::NotRun { .. }),
+            "{:?}",
+            run.status
+        );
+        let blocks = run.propagated_blocks();
+        assert!(blocks.iter().all(|b| b.owner == "N40-35"));
+        blocks.into_iter().map(|b| b.item_id).collect()
+    };
+
+    let due_at_m0 = ["OPEN-SPARK-1", "OPEN-SPARK-2", "OPEN-PROG-1"];
+    assert_eq!(blocked(Milestone::M0), due_at_m0);
+    assert!(blocked(Milestone::M2).contains(&"OPEN-SPARK-1".to_owned()));
+    for id in due_at_m0 {
+        take_default(&root, id, Milestone::M0).expect("take the default");
+    }
+    assert_eq!(blocked(Milestone::M0), [""; 0]);
+    let at_m2 = blocked(Milestone::M2);
+    assert!(at_m2.contains(&"OPEN-PROG-2".to_owned()));
+    assert!(
+        due_at_m0
+            .iter()
+            .all(|id| !at_m2.contains(&(*id).to_owned()))
+    );
+
+    // A tree without a question register: the check could not run, and the runner says so.
+    let run = execute_attached_check(&root.join("docs"), Milestone::M0, &entry);
+    assert!(matches!(run.status, AttachedCheckStatus::NotRun { .. }));
 }

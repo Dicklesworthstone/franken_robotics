@@ -229,7 +229,7 @@ for name in fn_names:
     assert not rc_fn.search(name.lower()), f"provisional RC tag leaked into fn `{name}`"
 PY
 
-# 8. Verify oracle fixture allowlist matches all 70 tracked .edit files and all 34 closed
+# 8. Verify oracle fixture allowlist matches all 70 tracked .edit files and that all closed
 #    catching tests exist as real non-ignored #[test] functions outside register_controls.rs.
 check "oracle_allowlist_and_bound_catching_tests" python3 -B - \
   "${REPO_ROOT}" "${FX_DIR}" "${TEST_RS}" "${REPO_ROOT}/crates/frob-conformance/src/oracles.rs" <<'PY'
@@ -253,7 +253,7 @@ specs = re.findall(
     test_rs, re.S,
 )
 closed = [(cx, fn) for cx, fn, cl in specs if cl == "true"]
-assert len(closed) == 37, f"expected 37 closed specs, found {len(closed)}"
+assert len(closed) == 43, f"expected 43 closed specs, found {len(closed)}"
 
 found_tests = set()
 for crate in ("frob-conformance", "xtask", "frob-core"):

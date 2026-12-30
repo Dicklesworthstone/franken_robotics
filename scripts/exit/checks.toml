@@ -63,7 +63,7 @@ after = "risk-review"
 id = "owner-calendar"
 owner = "N40-35"
 step = 10
-command = "scripts/exit/owner-calendar.sh"
+command = "cargo run -p frob-conformance --example open_questions -- calendar"
 since = "M0"
 after = ""
 

@@ -2,7 +2,7 @@
 #
 # Populated incrementally by N41-OPEN1 through N41-OPEN8 (161 rows total: 147
 # subsystem + program and 14 adopted from Gauntlet and ten-fold). Plain load
-# enforces rules 1..7 and 9; `open_questions check --complete` enforces rule 8.
+# enforces rules 1..7, 9 and 10; `open_questions check --complete` enforces rule 8.
 # Written strictly in the frob-core::registry::toml subset (N34p2-01).
 
 schema = "frob.open/1"
@@ -3258,3 +3258,330 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Owner-input calendar (N40-35): what is put to the owner at which milestone.
+# A row copies nothing from its question's own row; the loader refuses it.
+# ============================================================================
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SPARK-1"
+ask = "Ratify GPU backends in annex workspaces with registered foreign-function capsules, outside the Franken-only core."
+cost_of_default = "No Performance or Parity claim rests on a device result, and M2 exits in its no-GPU variant."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SPARK-2"
+ask = "Approve the compute envelope classes: E1 for a named gate measurement, E2 for a design campaign, E3 for pretraining one family policy."
+cost_of_default = "The throughput and scaling gates, the head-to-head and every campaign cannot run as specified."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-PROG-1"
+ask = "Before the first push: is the repository public or private, which licence file does it carry, and who outside the program can replicate the ten-fold result?"
+cost_of_default = "A private repository cannot be independently confirmed."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SUITE-3"
+page = "development builds"
+ask = "Is a dirty sibling checkout acceptable for development builds between receipts?"
+cost_of_default = "A gate run waits for a clean tree."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SUITE-5"
+page = "development builds"
+ask = "What may the cold build of the M1 closure cost on the build workers?"
+cost_of_default = "KILL-FSIM fires if the cold check exceeds the envelope."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-PERF-2"
+ask = "Which incumbent revisions and configurations are the comparators?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M1"
+question = "OPEN-PROG-4"
+ask = "Approve the rank-agreement experiment: about forty per-design trainings in one morphology class, about 5 device-hours where specialists are reused and about 45 otherwise."
+cost_of_default = "The decisive early experiment of the program is late, and the lever \"train few designs\" stays a hypothesis."
+
+[[owner_input]]
+milestone = "M1"
+question = "input: the reading of the M0 ledger"
+ask = "Read the measured M0 ledger against the expected ranges of each mission class: does the thesis table still stand?"
+cost_of_default = "Nothing beyond the default itself."
+default = "The thesis table is replaced by the measured rows as they are, and no stratum is re-weighted or dropped"
+
+[[owner_input]]
+milestone = "M1"
+question = "OPEN-TENFOLD-4"
+ask = "Early notice, because this default can hold a milestone: the compute envelope of the partial ten-fold gate and of the tournament, a campaign class for each run and the pretraining class where an arm builds a standing asset."
+cost_of_default = "M3 does not exit while no stratum of the partial gate has a record."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-SPARK-1"
+ask = "Second listing: the answer was due at M0, and this is the exit at which its default bites."
+cost_of_default = "No Performance or Parity claim rests on a device result, and M2 exits in its no-GPU variant."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-SPARK-5"
+ask = "May a Metal binding of our own be built before the upstream work on the Metal gateway (FD-FT-01) lands?"
+cost_of_default = "The Mac may be a development and replay tier only."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-TENFOLD-3"
+page = "the ten-fold test"
+ask = "Who are the rival advocates, and what is their budget?"
+cost_of_default = "Every ten-fold result carries the label \"rival: internally advocated\"."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-TENFOLD-4"
+page = "the ten-fold test"
+ask = "What compute may the partial gate and the tournament use?"
+cost_of_default = "Strata that need a device are not run at the partial gate, and M3 does not exit while no stratum has a record."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-TENFOLD-6"
+page = "the ten-fold test"
+ask = "Which agent model, at which revision and with which caps, runs both arms?"
+cost_of_default = "Results are conditional on one agent."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-TENFOLD-8"
+page = "the ten-fold test"
+ask = "Ratify the thresholds 3 and 10, the guard floor 5, the tie factor 1.5, the margin 0.05 and the limit of four confirmatory cells."
+cost_of_default = "The thresholds stand as written."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-PHYLUM-3"
+ask = "What compute may the mixed-batch head-to-head and the pretraining populations use?"
+cost_of_default = "KILL-PHYLUM is decided on the pilot alone."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-PROG-2"
+ask = "Which simulator adjudicates the ten-fold test, and which neutral party seals the suite and holds the receipts? An answer is needed before any sealed world family exists."
+cost_of_default = "The words \"independently accepted\" are not used, and the partial gate at M3 is a rehearsal."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-ARENA-3"
+ask = "Who holds qual:admin, and how large are the sealed world families and what is in them?"
+cost_of_default = "Nothing is called qualified until a family exists."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-CHRON-4"
+page = "stores, licences and reward terms"
+ask = "How long are failure captures kept, and how large may the store grow on each machine?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-SAFE-2"
+page = "stores, licences and reward terms"
+ask = "Do policy weights trained in a private or research-only scene inherit its mark and licence set?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-SAFE-3"
+page = "stores, licences and reward terms"
+ask = "Are sandboxed custom reward terms admitted, and in which sandbox?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-SAFE-4"
+page = "stores, licences and reward terms"
+ask = "How long are job logs, idempotency keys and retired confirmation clusters kept?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-CORTEX-1"
+ask = "What compute may pretraining a family policy use? Proposed: one class, 200 designs, at most 60 GPU-hours of pretraining and 40 for specialists. M4 needs the answer on its first day."
+cost_of_default = "No family policy exists, and M4 exits in its variant with specialists and inheritance."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-PROG-3"
+ask = "Does the Gymnasium-compatible adapter ship as a supported, published binding?"
+cost_of_default = "External learning stacks have no supported route into the environment."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-AUGUR-4"
+ask = "Is a quantifier-elimination or SMT engine a production dependency, or only a comparator?"
+cost_of_default = "Some family cells stay unresolved that a general solver would close; KILL-AUGUR-TIE depends on it."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-HAB-1"
+page = "norms, prices and parts"
+ask = "Name one cited source for the dimensional norms of buildings and workplaces."
+cost_of_default = "No claim about realism in a published report."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-HAB-4"
+page = "norms, prices and parts"
+ask = "Name one cited source for retrofit prices and legality constraints."
+cost_of_default = "No claim about cost in a published report, and --strict-data refuses a cost verdict."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-SKEL-2"
+page = "norms, prices and parts"
+ask = "Name one cited source for card prices, and its licence."
+cost_of_default = "No claim about cost in a published report, and --strict-data refuses a cost verdict."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-FOUNDRY-2"
+page = "norms, prices and parts"
+ask = "Name one pinned, licensed parts catalogue with price data."
+cost_of_default = "The bill of materials of a build packet carries no prices."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-SHIELD-2"
+ask = "Set the calibration level α and the violation budget per episode of the runtime shields."
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-NEMESIS-3"
+ask = "Approve the compute for a certified failure rate of 10⁻⁶."
+cost_of_default = "The lowest certified rate is 10⁻⁵."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-SINEW-1"
+page = "data licences of cards"
+ask = "Which real actuator parts enter the catalogue, under which data licence?"
+cost_of_default = "Every result that depends on them stays Estimated."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-SENS-4"
+page = "data licences of cards"
+ask = "Which sensor and optical cards enter the catalogue, under which data licence?"
+cost_of_default = "Every result that depends on them stays Estimated, and Reality claims are refused."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-TRAC-3"
+page = "data licences of cards"
+ask = "Which measured film and soil tables are admitted, under which data licence?"
+cost_of_default = "Every result that depends on them stays Estimated, and claims of realism are refused."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-TETHER-5"
+ask = "Does the peer link between the two machines earn its upkeep?"
+cost_of_default = "The fleet scheduler assigns jobs by the role table only."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-NEMESIS-3"
+ask = "Second listing: approve the compute for a certified failure rate of 10⁻⁶."
+cost_of_default = "The lowest certified rate is 10⁻⁵."
+
+[[owner_input]]
+milestone = "M4"
+question = "OPEN-PROG-5"
+ask = "Before M5 closes: in which order do admitted Moonshot items become active under the cap of four?"
+cost_of_default = "Nothing on the critical path."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-HAB-4"
+page = "prices and parts"
+ask = "Second listing: name one cited source for retrofit prices and legality constraints."
+cost_of_default = "No claim about cost in a published report, and --strict-data refuses a cost verdict."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-SKEL-2"
+page = "prices and parts"
+ask = "Second listing: name one cited source for card prices, and its licence."
+cost_of_default = "No claim about cost in a published report, and --strict-data refuses a cost verdict."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-FOUNDRY-2"
+page = "prices and parts"
+ask = "Second listing: name one pinned, licensed parts catalogue with price data."
+cost_of_default = "The bill of materials of a build packet carries no prices."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-GAUNT-1"
+ask = "Which real-robot dataset, if any, enters the Reality lane first, with which licence and provenance?"
+cost_of_default = "No Reality claim, and the first-real-cell gate stays an import lane."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-GROUND-2"
+ask = "Is any bench hardware acquired? Sourcing may start at M0."
+cost_of_default = "The optional bench packages never run."
+
+[[owner_input]]
+milestone = "M5"
+question = "OPEN-HAB-5"
+ask = "Which reconstruction package, at which version, is the import contract?"
+cost_of_default = "Nothing beyond the default itself."
+
+[[owner_input]]
+milestone = "M6"
+question = "OPEN-AUGUR-10"
+ask = "What compute may the Moonshot mission slices use?"
+cost_of_default = "Nothing on the critical path."
+
+[[owner_input]]
+milestone = "M6"
+question = "OPEN-PROG-5"
+ask = "Confirm or change the order in which admitted Moonshot items become active."
+cost_of_default = "Nothing on the critical path."
+
+[[owner_input]]
+milestone = "M7"
+question = "OPEN-PROG-2"
+ask = "Confirm the adjudicating simulator and the neutral party before the suite is sealed."
+cost_of_default = "Every ratio stays labelled \"self-adjudicated\"."
+
+[[owner_input]]
+milestone = "M7"
+question = "OPEN-PROG-1"
+ask = "Before the pins are frozen: public or private, the licence file, and who can replicate the ten-fold result?"
+cost_of_default = "A private repository cannot be independently confirmed."
+
+[[owner_input]]
+milestone = "M7"
+question = "OPEN-TENFOLD-4"
+ask = "What compute may the tournament use? By default 24 mission families per cell, at least 32 for a population result, on both machines."
+cost_of_default = "Fewer strata: the others are declared not run with the reason."
+
+[[owner_input]]
+milestone = "M8"
+question = "input: funding per epic"
+ask = "Which epics are funded, and is an envelope of the pretraining class approved for any pretraining?"
+cost_of_default = "The Moonshot capability does not exist."
+default = "The epic is not funded"
+
+[[owner_input]]
+milestone = "M8"
+question = "OPEN-PROG-5"
+ask = "Confirm the order in which the frontier epics become active under the cap of four."
+cost_of_default = "Nothing on the critical path."

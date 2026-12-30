@@ -253,10 +253,10 @@ fn all_rows_pinned() {
     }
 
     let (expected_due, expected_unbound): (usize, &[&str]) = match ms {
-        Milestone::M0 => (23, &["KA-878"]),
-        Milestone::M1 => (29, &["KA-873", "KA-878"]),
-        Milestone::M2 | Milestone::M3 => (31, &["KA-868", "KA-869", "KA-873", "KA-878"]),
-        _ => (32, &["KA-868", "KA-869", "KA-873", "KA-878"]),
+        Milestone::M0 => (23, &[]),
+        Milestone::M1 => (29, &["KA-873"]),
+        Milestone::M2 | Milestone::M3 => (31, &["KA-868", "KA-869", "KA-873"]),
+        _ => (32, &["KA-868", "KA-869", "KA-873"]),
     };
     assert_eq!(
         due_unbound.as_slice(),
@@ -274,8 +274,8 @@ fn all_rows_pinned() {
     );
     assert_eq!(due_passed + due_unbound.len() + not_yet_due, N40_KA_COUNT);
 
-    // Verify `ka:KA-863@host` (N40-05, now bound) and `ka:KA-866@host` (N40-07, now bound)
-    // return Outcome::Pass, while still-open M0 row `KA-878` (N40-35) returns Outcome::Obligation.
+    // Verify that `ka:KA-863@host` (N40-05), `ka:KA-866@host` (N40-07) and `ka:KA-878@host`
+    // (N40-35), all bound, return Outcome::Pass.
     let mut ctx = Ctx {
         seed: 0,
         tier: Tier::G0Laws,
@@ -285,7 +285,11 @@ fn all_rows_pinned() {
         requested_count: None,
         target_count: None,
     };
-    for (entry_id, exp_ctrl) in [("ka:KA-863@host", "NC-0622"), ("ka:KA-866@host", "NC-0638")] {
+    for (entry_id, exp_ctrl) in [
+        ("ka:KA-863@host", "NC-0622"),
+        ("ka:KA-866@host", "NC-0638"),
+        ("ka:KA-878@host", "NC-0650"),
+    ] {
         let entry = g0
             .entries()
             .iter()
@@ -296,26 +300,6 @@ fn all_rows_pinned() {
             matches!((entry.run)(&mut ctx), Outcome::Pass { .. }),
             "{entry_id} must pass once its pinning bead is bound"
         );
-    }
-    let (entry_id, exp_ctrl, exp_bead) = ("ka:KA-878@host", "NC-0650", "N40-35");
-    let entry = g0
-        .entries()
-        .iter()
-        .find(|e| e.id == entry_id)
-        .unwrap_or_else(|| panic!("{entry_id} entry present"));
-    assert_eq!(entry.controls, &[exp_ctrl]);
-    match (entry.run)(&mut ctx) {
-        Outcome::Obligation { reason } => {
-            assert!(
-                reason.contains("unbound") && reason.contains(exp_bead),
-                "expected unbound {exp_bead} obligation for {entry_id}, got: {reason}"
-            );
-        }
-        other => {
-            panic!(
-                "{entry_id} must report unbound Obligation while {exp_bead} is absent, got: {other:?}"
-            )
-        }
     }
 }
 
@@ -651,14 +635,9 @@ fn all_controls_bite() {
     }
 
     // 7. Plant KA-878 unchanged-count shifted-date control (TealCastle audit):
-    //    (a) Clean root reports honest `Unbound(N40-35)` after validating live open.toml.
-    assert!(
-        matches!(
-            eval_ka_878_checked(&root),
-            RowEval::Unbound { bead: "N40-35", .. }
-        ),
-        "clean KA-878 must report Unbound(N40-35) while N40-35 is open"
-    );
+    //    (a) The live open.toml passes: its questions and its owner-input calendar.
+    let clean_878 = eval_ka_878_checked(&root);
+    assert!(matches!(clean_878, RowEval::Pass(_)), "got: {clean_878:?}");
     //    (b) Shifting OPEN-PROG-4's deadline from M1 to M2 in a scratch registries/open.toml
     //        leaves the 6-question count unchanged at 6 and MUST fail KA-878 (`RowEval::Fail`).
     let tmp_878_shift = scratch_dir("ka878-shifted-date");
@@ -797,8 +776,8 @@ fn all_controls_bite() {
     );
     assert_eq!(
         unbound_ids,
-        vec!["KA-868", "KA-869", "KA-873", "KA-878"],
-        "only the four remaining open pinning beads (N40-08/11/35) may be unbound on the GATE-LEMMA-06 drop scratch tree"
+        vec!["KA-868", "KA-869", "KA-873"],
+        "only the remaining open pinning beads (N40-08/11) may be unbound on the GATE-LEMMA-06 drop scratch tree"
     );
     assert_eq!(
         failed_ids.len() + unbound_ids.len() + passed_ids.len(),

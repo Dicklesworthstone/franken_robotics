@@ -347,3 +347,50 @@ adr = ""
 decision_digest = ""
 aliases = []
 confirmed_by_gate_register = false
+
+# ============================================================================
+# Owner-input calendar (N40-35): what is put to the owner at which milestone.
+# A row copies nothing from its question's own row; the loader refuses it.
+# ============================================================================
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SPARK-1"
+ask = "Ratify GPU backends in annex workspaces with registered foreign-function capsules, outside the Franken-only core."
+cost_of_default = "No Performance or Parity claim rests on a device result, and M2 exits in its no-GPU variant."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-SPARK-2"
+ask = "Approve the compute envelope classes: E1 for a named gate measurement, E2 for a design campaign, E3 for pretraining one family policy."
+cost_of_default = "The throughput and scaling gates, the head-to-head and every campaign cannot run as specified."
+
+[[owner_input]]
+milestone = "M0"
+question = "OPEN-PROG-1"
+ask = "Before the first push: is the repository public or private, which licence file does it carry, and who outside the program can replicate the ten-fold result?"
+cost_of_default = "A private repository cannot be independently confirmed."
+
+[[owner_input]]
+milestone = "M1"
+question = "OPEN-PROG-4"
+ask = "Approve the rank-agreement experiment: about forty per-design trainings in one morphology class, about 5 device-hours where specialists are reused and about 45 otherwise."
+cost_of_default = "The decisive early experiment of the program is late, and the lever \"train few designs\" stays a hypothesis."
+
+[[owner_input]]
+milestone = "M2"
+question = "OPEN-PROG-2"
+ask = "Which simulator adjudicates the ten-fold test, and which neutral party seals the suite and holds the receipts? An answer is needed before any sealed world family exists."
+cost_of_default = "The words \"independently accepted\" are not used, and the partial gate at M3 is a rehearsal."
+
+[[owner_input]]
+milestone = "M3"
+question = "OPEN-CORTEX-1"
+ask = "What compute may pretraining a family policy use? Proposed: one class, 200 designs, at most 60 GPU-hours of pretraining and 40 for specialists. M4 needs the answer on its first day."
+cost_of_default = "No family policy exists, and M4 exits in its variant with specialists and inheritance."
+
+[[owner_input]]
+milestone = "M7"
+question = "OPEN-PROG-1"
+ask = "Before the pins are frozen: public or private, the licence file, and who can replicate the ten-fold result?"
+cost_of_default = "A private repository cannot be independently confirmed."

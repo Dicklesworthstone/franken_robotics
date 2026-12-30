@@ -16,10 +16,12 @@
 //!   recurring-gate freshness, variant records, nine-exit load table, and canonical D0
 //!   Markdown/JSON (`frob.exitreport/1`) report writer (`N40-04`, `GATE-GAUNT-01`, `GATE-GAUNT-10`).
 //! - [`open`]: Open-question register (`registries/open.toml`, schema `frob.open/1`),
-//!   nine loader rules, append-only `registries/open.lock` (`frob.open.lock/1`),
+//!   ten loader rules, append-only `registries/open.lock` (`frob.open.lock/1`),
 //!   default-ADR writer (`docs/adr/templates/open-default.md`), `due(Mn)` query,
 //!   all-defaults product summary (`K41-16`, `K41-17`), deterministic Markdown printout
 //!   (`docs/delivery/open-questions.md`), and CLI driver for `--example open_questions`.
+//! - [`owner_input`]: Owner-input calendar (`[[owner_input]]` of `registries/open.toml`): which
+//!   question is put to the owner at which milestone, and the exit check `owner-calendar` (`N40-35`).
 //! - [`risks`]: Risk register (`registries/risks.toml`, schema `frob.risk/1`), five loader
 //!   rules + completeness + cross-register checks, growth/retirement rules, severity tally
 //!   (with `X41-52` mutant `severity-tally-printed-rows-only`), exit review step (`frob.riskreview/1`,
@@ -30,6 +32,7 @@ pub mod close_audit;
 pub mod fallback_exits;
 pub mod firewall;
 pub mod open;
+pub mod owner_input;
 pub mod query;
 pub mod report;
 pub mod review;

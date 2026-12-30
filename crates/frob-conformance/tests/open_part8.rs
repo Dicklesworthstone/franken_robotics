@@ -98,8 +98,9 @@ fn load_tracker_keys(root: &Path) -> BTreeSet<String> {
     keys
 }
 
-/// Extract the literal committed `[[open]]` blocks for Part 8 from `registries/open.toml`
-/// into a standalone `frob.open/1` TOML document containing no other part.
+/// Extract the literal committed `[[open]]` blocks for Part 8 from `registries/open.toml`, with the
+/// `[[owner_input]]` rows that name one of its questions (loader rule 10 wants an open question of
+/// the owner in the calendar), into a standalone `frob.open/1` TOML document containing no other part.
 fn extract_part8_only_toml(root: &Path) -> String {
     let raw = fs::read_to_string(root.join(OPEN_PATH)).expect("read registries/open.toml");
     let mut out = String::from("schema = \"frob.open/1\"\n");
@@ -119,6 +120,17 @@ fn extract_part8_only_toml(root: &Path) -> String {
                 out.push_str(line);
                 out.push('\n');
             }
+        }
+    }
+    for block in raw.split("\n[[owner_input]]\n").skip(1) {
+        let row = block.split("\n[[").next().unwrap_or(block).trim_end();
+        let is_part8 = PART8_CODES
+            .iter()
+            .any(|code| row.contains(&format!("\nquestion = \"OPEN-{code}-")));
+        if is_part8 {
+            out.push_str("\n[[owner_input]]\n");
+            out.push_str(row);
+            out.push('\n');
         }
     }
     out
@@ -309,8 +321,9 @@ fn part_loads_alone() {
     let standalone_toml = extract_part8_only_toml(&root);
     let scratch = scratch_workspace("alone", &standalone_toml, &root);
 
-    let reg = load_register(&scratch)
-        .expect("Part 8 alone must pass plain load (rules 1..7 and 9) with no other part present");
+    let reg = load_register(&scratch).expect(
+        "Part 8 alone must pass plain load (rules 1..7, 9 and 10) with no other part present",
+    );
     assert_eq!(reg.rows.len(), 20, "standalone Part 8 holds 20 rows");
     assert_eq!(
         reg.alias_to_id.len(),

@@ -26,7 +26,8 @@ use crate::exit::close_audit::normalize_close_reason;
 use crate::exit::firewall::{
     FirewallEvalOptions, STACK_LOCK_PATH, evaluate_workspace_firewall, parse_campaign_runs_json,
 };
-use crate::exit::open::{self, DueReading, Milestone};
+use crate::exit::open::{self, Milestone};
+use crate::exit::owner_input;
 use crate::exit::risks;
 use crate::gates_v0::GATES_PATH;
 use crate::register::is_session_implementer;
@@ -1131,98 +1132,19 @@ pub fn eval_open_complete_check(root: &Path, milestone: Milestone) -> AttachedCh
     }
 }
 
-/// Step 10 (`owner-calendar`, owner `N40-35` over `N41-03::due(Mn)`): reports every due open
-/// question and blocks on any `Silent` question with neither an answer nor a default ADR.
+/// Step 10 (`owner-calendar`, owner `N40-35`): the owner-input calendar of [`owner_input`]. A tree
+/// without a question register blocks here; the subcommand `open_questions calendar` exits non-zero.
 pub fn eval_owner_calendar_check(root: &Path, milestone: Milestone) -> AttachedCheckPayload {
-    let opts = open::LoadOptions {
-        verify_records: false,
-        verify_decision_beads: false,
-        verify_lock: false,
-        current_milestone: None,
-        previous: None,
-    };
-    let reg = match open::load_register_with_options(root, &opts) {
-        Ok(r) => r,
-        Err(e) => {
-            return AttachedCheckPayload {
-                check: "owner-calendar".into(),
-                milestone: milestone.as_str().into(),
-                section: format!("Failed to load open-question register: {e}"),
-                blocks: vec![CheckBlock {
-                    id: "owner-calendar".into(),
-                    reason: e.to_string(),
-                }],
-                warnings: Vec::new(),
-            };
-        }
-    };
-    let report = match open::due(root, &reg, milestone) {
-        Ok(r) => r,
-        Err(e) => {
-            return AttachedCheckPayload {
-                check: "owner-calendar".into(),
-                milestone: milestone.as_str().into(),
-                section: format!("Failed evaluating due open questions: {e}"),
-                blocks: vec![CheckBlock {
-                    id: "owner-calendar".into(),
-                    reason: e.to_string(),
-                }],
-                warnings: Vec::new(),
-            };
-        }
-    };
-
-    let mut blocks = Vec::new();
-    let mut lines = vec![format!(
-        "Due open questions at {}: {} total ({} answered, {} defaulted, {} silent).",
-        milestone.as_str(),
-        report.entries.len(),
-        report.answered_count,
-        report.defaulted_count,
-        report.silent_count
-    )];
-    for entry in &report.entries {
-        match entry.reading {
-            DueReading::Answered => {
-                lines.push(format!(
-                    "- `{}` (owner {}): answered ({})",
-                    entry.id,
-                    entry.owner,
-                    entry.adr.as_deref().unwrap_or("recorded")
-                ));
-            }
-            DueReading::Defaulted => {
-                lines.push(format!(
-                    "- `{}` (owner {}): defaulted ({}; removed capability: {})",
-                    entry.id,
-                    entry.owner,
-                    entry.adr.as_deref().unwrap_or("default-adr"),
-                    entry.removed_capability.as_deref().unwrap_or("none-stated")
-                ));
-            }
-            DueReading::Silent => {
-                lines.push(format!(
-                    "- `{}` (owner {}, deadline {}): SILENT — blocks exit",
-                    entry.id, entry.owner, entry.deadline
-                ));
-                blocks.push(CheckBlock {
-                    id: entry.id.clone(),
-                    reason: format!(
-                        "due open question `{}` (deadline {}) has neither an answer nor a default ADR",
-                        entry.id, entry.deadline
-                    ),
-                });
-            }
-        }
-    }
-
-    AttachedCheckPayload {
-        check: "owner-calendar".into(),
+    owner_input::evaluate(root, milestone).unwrap_or_else(|e| AttachedCheckPayload {
+        check: owner_input::CHECK_ID.into(),
         milestone: milestone.as_str().into(),
-        section: lines.join("\n"),
-        blocks,
+        section: format!("Failed to load open-question register: {e}"),
+        blocks: vec![CheckBlock {
+            id: owner_input::CHECK_ID.into(),
+            reason: e.to_string(),
+        }],
         warnings: Vec::new(),
-    }
+    })
 }
 
 /// Allowed external foundation packages by milestone for the dependency firewall (`N40-07`).
@@ -3559,8 +3481,12 @@ after = "a"
         let dir_open = scratch("short_open");
         fs::create_dir_all(dir_open.join("registries")).expect("mkdir");
         let raw_open = fs::read_to_string(root.join(open::OPEN_PATH)).expect("read open.toml");
-        let last_row = raw_open.rfind("[[open]]").expect("last [[open]]");
-        fs::write(dir_open.join(open::OPEN_PATH), &raw_open[..last_row]).expect("write open");
+        let last_row = raw_open.rfind("\n[[open]]\n").expect("last [[open]]");
+        let calendar = raw_open
+            .find("\n[[owner_input]]\n")
+            .expect("owner-input calendar");
+        let short = format!("{}{}", &raw_open[..last_row], &raw_open[calendar..]);
+        fs::write(dir_open.join(open::OPEN_PATH), short).expect("write open");
         let ocheck = eval_open_complete_check(&dir_open, Milestone::M0);
         assert!(
             !ocheck.blocks.is_empty(),

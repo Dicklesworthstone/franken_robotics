@@ -8,6 +8,7 @@
 //!   cargo run -p frob-conformance --example open_questions -- default <id> --exit <M0..M8> [--root <dir>] [--json]
 //!   cargo run -p frob-conformance --example open_questions -- defaults-product [--root <dir>] [--json]
 //!   cargo run -p frob-conformance --example open_questions -- printout [--write | --check] [--root <dir>] [--json]
+//!   cargo run -p frob-conformance --example open_questions -- calendar <M0..M8> [--root <dir>] [--json]
 
 use std::env;
 use std::io;

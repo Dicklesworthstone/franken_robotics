@@ -1,7 +1,8 @@
 #![deny(unsafe_code)]
 
 //! Open-question register (`registries/open.toml`, schema `frob.open/1`),
-//! nine loader rules, append-only `registries/open.lock` (`frob.open.lock/1`),
+//! ten loader rules (the tenth is the owner-input calendar of [`owner_input`]),
+//! append-only `registries/open.lock` (`frob.open.lock/1`),
 //! default-ADR writer (`docs/adr/templates/open-default.md`), `due(Mn)` query,
 //! all-defaults product report (`K41-16`, `K41-17`), deterministic Markdown printout
 //! (`docs/delivery/open-questions.md`), and CLI driver for `--example open_questions`
@@ -20,6 +21,7 @@ use frob_core::canon::{CanonError, Canonical, Value as CanonValue, to_canonical}
 use frob_core::registry::toml::{self, Fields, Table, Value};
 use frob_core::testkit::registry as testkit_registry;
 
+use crate::exit::owner_input::{self, OwnerInputRow};
 use crate::gates_v0::{GatePartStatus, GateRegistry};
 use crate::identifiers::SubsystemsRegistry;
 use crate::pilots::{self, PilotStatus};
@@ -179,6 +181,19 @@ pub enum Milestone {
 }
 
 impl Milestone {
+    /// All nine milestones in order.
+    pub const ALL: [Self; 9] = [
+        Self::M0,
+        Self::M1,
+        Self::M2,
+        Self::M3,
+        Self::M4,
+        Self::M5,
+        Self::M6,
+        Self::M7,
+        Self::M8,
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "M0" => Some(Self::M0),
@@ -498,6 +513,12 @@ impl OpenQuestionRow {
         if lower.contains("synthetic") {
             return "synthetic".to_owned();
         }
+        // A default that writes its label in back quotes: "labelled `check: same-family`".
+        if let Some((_, after)) = self.default.split_once("label")
+            && let Some(quoted) = after.split('`').nth(1)
+        {
+            return quoted.to_owned();
+        }
         format!("defaulted:{} ({})", self.id, self.default_effect.as_str())
     }
 }
@@ -599,6 +620,8 @@ pub struct OpenRegister {
     pub alias_to_id: BTreeMap<String, String>,
     /// Map from canonical primary row ID -> index in `rows`.
     pub id_to_index: BTreeMap<String, usize>,
+    /// The owner-input calendar (`[[owner_input]]`, `N40-35`).
+    pub owner_input: Vec<OwnerInputRow>,
 }
 
 impl OpenRegister {
@@ -794,7 +817,7 @@ pub fn workspace_root() -> PathBuf {
     testkit_registry::root().expect("locate workspace root via franken-stack.lock")
 }
 
-/// Load and validate `registries/open.toml` under `root` (rules 1..7 and 9; rule 8 is checked
+/// Load and validate `registries/open.toml` under `root` (rules 1..7, 9 and 10; rule 8 is checked
 /// explicitly via [`check_complete`]).
 pub fn load_register(root: &Path) -> Result<OpenRegister, OpenLoadError> {
     load_register_with_options(root, &LoadOptions::default())
@@ -818,7 +841,7 @@ pub fn load_register_with_options(
     parse_and_validate_bytes(&bytes, OPEN_PATH, Some(root), opts)
 }
 
-/// Parse and validate `frob.open/1` TOML bytes against rules 1..7 and 9.
+/// Parse and validate `frob.open/1` TOML bytes against rules 1..7, 9 and 10.
 pub fn parse_and_validate_bytes(
     bytes: &[u8],
     file: &str,
@@ -847,9 +870,16 @@ pub fn parse_and_validate_bytes(
             OpenLoadError::new(file, None, 1, HarnessReason::OpenRuleBroken, e.to_string())
         })?
         .unwrap_or_default();
+    let raw_calendar = top
+        .opt_array("owner_input")
+        .map_err(|e| {
+            OpenLoadError::new(file, None, 1, HarnessReason::OpenRuleBroken, e.to_string())
+        })?
+        .unwrap_or_default();
     top.finish().map_err(|e| {
         OpenLoadError::new(file, None, 1, HarnessReason::OpenRuleBroken, e.to_string())
     })?;
+    let owner_input = owner_input::parse_rows(raw_calendar, file)?;
 
     let valid_codes = load_valid_open_codes(root);
     let tracker_beads = if opts.verify_decision_beads {
@@ -1030,11 +1060,15 @@ pub fn parse_and_validate_bytes(
         }
     }
 
-    Ok(OpenRegister {
+    let reg = OpenRegister {
         rows,
         alias_to_id,
         id_to_index,
-    })
+        owner_input,
+    };
+    // Rule 10: the calendar names existing questions and lists every open one of the owner in time.
+    owner_input::validate_calendar(&reg, file)?;
+    Ok(reg)
 }
 
 /// Extract the first brace-delimited positive integer bucket set `{n1, n2, ...}` from a
@@ -2800,6 +2834,7 @@ pub fn render_open_toml(reg: &OpenRegister) -> String {
             row.confirmed_by_gate_register
         ));
     }
+    out.push_str(&owner_input::render_rows_toml(&reg.owner_input));
     out
 }
 
@@ -3022,6 +3057,7 @@ pub fn render_open_questions_markdown(reg: &OpenRegister) -> String {
         }
         out.push('\n');
     }
+    out.push_str(&owner_input::render_calendar_markdown(reg));
 
     out
 }
@@ -3065,7 +3101,7 @@ fn open_id_sort_key(id: &str) -> (&str, u64, &str) {
     (id, 0, id)
 }
 
-fn escape_md_cell(s: &str) -> String {
+pub(crate) fn escape_md_cell(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -3077,7 +3113,7 @@ fn escape_md_cell(s: &str) -> String {
     out
 }
 
-fn toml_quote(s: &str) -> String {
+pub(crate) fn toml_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for ch in s.chars() {
@@ -3094,7 +3130,7 @@ fn toml_quote(s: &str) -> String {
     out
 }
 
-fn toml_str_array(items: &[String]) -> String {
+pub(crate) fn toml_str_array(items: &[String]) -> String {
     let parts: Vec<String> = items.iter().map(|s| toml_quote(s)).collect();
     format!("[{}]", parts.join(", "))
 }
@@ -3112,6 +3148,7 @@ Subcommands:
   default <id> --exit <M0..M8> [--root <dir>] [--json]
   defaults-product [--root <dir>] [--json]
   printout [--write | --check] [--root <dir>] [--json]
+  calendar <M0..M8> [--root <dir>] [--json]
 
 Exit codes: 0 ok, 1 load error or failed check, 2 unknown subcommand or usage error.";
 
@@ -3139,6 +3176,7 @@ pub fn run_cli<W1: Write, W2: Write>(
         "default" => cli_default(rest, stdout, stderr),
         "defaults-product" => cli_defaults_product(rest, stdout, stderr),
         "printout" => cli_printout(rest, stdout, stderr),
+        "calendar" => cli_calendar(rest, stdout, stderr),
         other => {
             let _ = writeln!(
                 stderr,
@@ -3407,6 +3445,46 @@ fn cli_defaults_product<W1: Write, W2: Write>(
         }
         Ok(())
     }
+}
+
+/// The exit check `owner-calendar` (`N40-35`) in the contract of the attached checks: one JSON
+/// object, and exit code 0 whenever the check ran, whatever it found.
+fn cli_calendar<W1: Write, W2: Write>(
+    args: &[String],
+    stdout: &mut W1,
+    stderr: &mut W2,
+) -> Result<(), u8> {
+    let parsed = parse_root_and_json(args, false, false, false, true).and_then(|opts| {
+        let raw = opts.id.as_deref().unwrap_or("");
+        Milestone::parse(raw)
+            .map(|exit| (exit, opts.root.clone(), opts.json))
+            .ok_or_else(|| format!("expected a milestone M0..M8, got `{raw}`"))
+    });
+    let (exit, root, json) = match parsed {
+        Ok(p) => p,
+        Err(msg) => {
+            let _ = writeln!(stderr, "open_questions calendar: {msg}\n{USAGE}");
+            return Err(2);
+        }
+    };
+    let root = root.unwrap_or_else(workspace_root);
+    let payload = match owner_input::evaluate(&root, exit) {
+        Ok(p) => p,
+        Err(e) => return emit_error(false, &e, stdout, stderr),
+    };
+    if json {
+        let line = payload.to_canonical_json().map_err(|e| {
+            let _ = writeln!(stderr, "open_questions calendar: {e}");
+            1u8
+        })?;
+        let _ = writeln!(stdout, "{line}");
+    } else {
+        let _ = writeln!(stdout, "{}", payload.section);
+        for block in &payload.blocks {
+            let _ = writeln!(stdout, "blocks: {}: {}", block.id, block.reason);
+        }
+    }
+    Ok(())
 }
 
 fn cli_printout<W1: Write, W2: Write>(

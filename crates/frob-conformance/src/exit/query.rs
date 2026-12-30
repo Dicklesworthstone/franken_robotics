@@ -1585,6 +1585,12 @@ pub fn query_exit_tree(
         })?;
         effective_opts.readme_bets_text = Some(txt);
     }
+    // Defaults in force at this exit remove capabilities too (`N40-35`, check (b)).
+    if let Some(exit) = crate::exit::open::Milestone::parse(milestone_str) {
+        let removed = crate::exit::owner_input::capabilities_removed(root, exit)
+            .map_err(|e| ExitQueryError::Parse(e.to_string()))?;
+        effective_opts.capabilities_removed.extend(removed);
+    }
 
     query_exit_in_memory(
         milestone_str,

@@ -168,8 +168,8 @@ pub fn validate_key_owner_questions(open_reg: &OpenRegister) -> Result<String, S
     ))
 }
 
-/// Validate an optional `[[owner_input]]` calendar table (`N40-35`) parsed from `registries/open.toml`.
-/// Returns `Ok(None)` when the table is absent (while `N40-35` is still open), `Ok(Some(_))` when
+/// Validate the `[[owner_input]]` calendar table (`N40-35`) parsed from `registries/open.toml`.
+/// Returns `Ok(None)` when the table is absent, `Ok(Some(_))` when
 /// present and matching the exact 6-question schedule `[M0, M0, M1, M2, M3, M7]`, and `Err(_)`
 /// when present with any shifted milestone or missing key question.
 pub fn validate_owner_input_calendar_toml(raw_open_toml: &str) -> Result<Option<String>, String> {

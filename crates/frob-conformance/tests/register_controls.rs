@@ -41,6 +41,13 @@ use frob_conformance::counterexamples::{
     SEED_FINDINGS_PATH, SEED_MAP_PATH, SeedFindings, join_tree, seed_tree,
     serialize_counterexamples_file, validate as validate_cx,
 };
+use frob_conformance::exit::open::{
+    Milestone, OPEN_PATH, OpenLoadError, OpenStatus, due, load_register_with_options,
+    parse_and_validate_bytes, render_open_toml, take_default,
+};
+use frob_conformance::exit::owner_input::{
+    CALENDAR_RULE, defaults_behind_gates, evaluate as evaluate_calendar,
+};
 use frob_conformance::exit::{
     EXPECTED_CONVERGENCE_LOAD, ExitQueryOptions, ExitVerdict, FallbackRowId,
     REASON_DEVICE_ONLY_GATE_IN_M2, compute_load_table, plant_device_only_gate_in_m2,
@@ -640,7 +647,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "owner_row_closes_by_owner_adr",
         operation: "question_past_deadline_no_adr",
         expected_reason: "decided-by-silence",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-490",
@@ -650,7 +657,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "default_that_adds_claim_rejected",
         operation: "default_adds_claim_row",
         expected_reason: "default-adds-claim",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-491",
@@ -660,7 +667,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "tombstone_not_reused",
         operation: "reuse_tombstoned_open_id",
         expected_reason: "tombstone-reused",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-492",
@@ -710,7 +717,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "calendar_copies_nothing",
         operation: "owner_input_copies_different_default",
         expected_reason: "calendar-copies-default",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-497",
@@ -750,7 +757,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "owner_rows_have_calendar_row",
         operation: "open_spark_5_missing_calendar_row",
         expected_reason: "owner-question-never-asked",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-501",
@@ -760,7 +767,7 @@ const REGISTER_CONTROLS_TABLE: &[RegisterControlSpec] = &[
         catching_test: "default_behind_not_run_gate_named",
         operation: "defaulted_open_tenfold_4_unnamed",
         expected_reason: "open-default-blocks-exit",
-        catching_bead_closed: false,
+        catching_bead_closed: true,
     },
     RegisterControlSpec {
         cx_id: "CX-502",
@@ -1259,12 +1266,164 @@ fn find_reason(violations: &[Violation], expected: &str) -> Option<String> {
         .map(|v| v.reason.to_owned())
 }
 
+/// The six controls of the open-question register and its owner-input calendar (`N40-35`), each on a
+/// scratch copy of the committed register, with the real loader and the real exit check.
+fn run_calendar_operation(
+    ws: &Path,
+    scratch: &Path,
+    op: &str,
+    apply_defect: bool,
+) -> Result<(), String> {
+    for sub in ["registries", "docs/adr"] {
+        fs::create_dir_all(scratch.join(sub)).expect("create scratch tree");
+        for entry in fs::read_dir(ws.join(sub)).expect("list committed folder") {
+            let from = entry.expect("entry").path();
+            if let (true, Some(name)) = (from.is_file(), from.file_name()) {
+                fs::copy(&from, scratch.join(sub).join(name)).expect("copy committed file");
+            }
+        }
+    }
+    let options = frob_conformance::exit::open::LoadOptions {
+        verify_records: true,
+        verify_decision_beads: false,
+        verify_lock: true,
+        current_milestone: None,
+        previous: None,
+    };
+    let mut reg = load_register_with_options(scratch, &options).map_err(|e| e.to_string())?;
+    let load =
+        |text: &str| parse_and_validate_bytes(text.as_bytes(), OPEN_PATH, Some(scratch), &options);
+    // The loader's own reason, rule and row decide; the slug only names the caught defect.
+    let judge =
+        |loaded: Result<_, OpenLoadError>, reason, rule: u8, row: &str, slug: &str| match loaded {
+            Ok(_) => Ok(()),
+            Err(e) if e.reason == reason && e.rule == rule && e.row.as_deref() == Some(row) => {
+                Err(slug.to_owned())
+            }
+            Err(e) => Err(e.to_string()),
+        };
+    match op {
+        "question_past_deadline_no_adr" => {
+            // Every silent question due at M0 takes its default; the defect leaves one out.
+            let left_out = "OPEN-SPARK-1";
+            let report = due(scratch, &reg, Milestone::M0).map_err(|e| e.to_string())?;
+            for entry in &report.entries {
+                let silent = entry.reading == frob_conformance::exit::open::DueReading::Silent;
+                if silent && !(apply_defect && entry.id == left_out) {
+                    take_default(scratch, &entry.id, Milestone::M0).map_err(|e| e.to_string())?;
+                }
+            }
+            let found = evaluate_calendar(scratch, Milestone::M0).map_err(|e| e.to_string())?;
+            match found.blocks.as_slice() {
+                [] => Ok(()),
+                [one]
+                    if one.id == left_out
+                        && one.reason.starts_with("open-decided-by-silence: ") =>
+                {
+                    Err("decided-by-silence".to_owned())
+                }
+                other => Err(format!("unexpected blocks: {other:?}")),
+            }
+        }
+        "default_adds_claim_row" => {
+            let id = "OPEN-HAB-4";
+            if apply_defect {
+                let at = reg.id_to_index[id];
+                reg.rows[at].default = "Assume the catalogue price".to_owned();
+            }
+            let reason = HarnessReason::OpenDefaultAddsClaim;
+            let loaded = load(&render_open_toml(&reg));
+            judge(loaded, reason, 2, id, "default-adds-claim")
+        }
+        "reuse_tombstoned_open_id" => {
+            let closed = reg.rows.iter().find(|r| r.status == OpenStatus::Closed);
+            let mut again = closed.expect("a closed question").clone();
+            let id = again.id.clone();
+            if apply_defect {
+                again.question = "A second question under a retired identifier".to_owned();
+                again.status = OpenStatus::Open;
+                reg.rows.push(again);
+            }
+            let loaded = load(&render_open_toml(&reg));
+            judge(
+                loaded,
+                HarnessReason::OpenIdReused,
+                5,
+                &id,
+                "tombstone-reused",
+            )
+        }
+        "owner_input_copies_different_default" => {
+            let id = "OPEN-SPARK-1";
+            let mut text = render_open_toml(&reg);
+            if apply_defect {
+                let row = format!("question = \"{id}\"\n");
+                let at = text.rfind(&row).expect("calendar row") + row.len();
+                text.insert_str(at, "default = \"GPU results count in full\"\n");
+            }
+            let reason = HarnessReason::OpenRuleBroken;
+            judge(
+                load(&text),
+                reason,
+                CALENDAR_RULE,
+                id,
+                "calendar-copies-default",
+            )
+        }
+        "open_spark_5_missing_calendar_row" => {
+            let id = "OPEN-SPARK-5";
+            if apply_defect {
+                reg.owner_input.retain(|r| r.question_id() != Some(id));
+            }
+            let reason = HarnessReason::OpenRuleBroken;
+            let loaded = load(&render_open_toml(&reg));
+            judge(
+                loaded,
+                reason,
+                CALENDAR_RULE,
+                id,
+                "owner-question-never-asked",
+            )
+        }
+        "defaulted_open_tenfold_4_unnamed" => {
+            // Without a record of the partial ten-fold gate the exit must name the default behind it.
+            let (question, gate_id) = ("OPEN-TENFOLD-4", "GATE-TENFOLD-06");
+            take_default(scratch, question, Milestone::M3).map_err(|e| e.to_string())?;
+            let reg = load_register_with_options(scratch, &options).map_err(|e| e.to_string())?;
+            let bytes = fs::read(scratch.join(GATES_PATH)).expect("read gate register");
+            let mut gates = parse_register_bytes(&bytes, GATES_PATH).expect("parse gate register");
+            let gate = gates.gates.iter_mut().find(|g| g.id == gate_id);
+            let gate = gate.expect("partial ten-fold gate");
+            if !apply_defect {
+                gate.parts[0].status = Status::NoClaim;
+                gate.parts[0].measured = "pooled ratio 1.4 on the CPU strata".to_owned();
+            }
+            let named = defaults_behind_gates(&reg, &gates, Milestone::M3)
+                .into_iter()
+                .find(|w| w.id == question && w.text.contains(gate_id));
+            match named {
+                None => Ok(()),
+                Some(w) => Err(w.text.split(": ").next().unwrap_or_default().to_owned()),
+            }
+        }
+        other => Err(format!("unknown calendar operation {other}")),
+    }
+}
+
 /// Run the real production checker for one closed-bead operation on an isolated scratch tree.
 /// When `apply_defect` is `false` (clean fixture OR inert plant), the edit is NOT applied;
 /// returns `Ok(())` when the checker accepts the state, or `Err(reason)` when it rejects it.
 fn run_closed_operation(ws: &Path, op: &str, apply_defect: bool) -> Result<(), String> {
     let scratch = scratch_dir(op);
     match op {
+        "question_past_deadline_no_adr"
+        | "default_adds_claim_row"
+        | "reuse_tombstoned_open_id"
+        | "owner_input_copies_different_default"
+        | "open_spark_5_missing_calendar_row"
+        | "defaulted_open_tenfold_4_unnamed" => {
+            run_calendar_operation(ws, &scratch, op, apply_defect)
+        }
         "pass_with_empty_controls" => {
             let (mut reg, _, ctx) = clean_pass_register(&scratch, true);
             if apply_defect {
@@ -2656,8 +2815,8 @@ fn clean_fixture_passes_all() {
         }
     }
     assert_eq!(
-        checked, 37,
-        "expected all 37 closed-bead register controls to pass on clean fixture"
+        checked, 43,
+        "expected all 43 closed-bead register controls to pass on clean fixture"
     );
 }
 
@@ -2669,6 +2828,7 @@ fn mutants_touch_scratch_only() {
         ws.join(MILESTONES_PATH),
         ws.join(COUNTEREXAMPLES_PATH),
         ws.join(CONTROLS_PATH),
+        ws.join(OPEN_PATH),
     ];
     let before: Vec<String> = watched.iter().map(|p| file_blake3(p)).collect();
 

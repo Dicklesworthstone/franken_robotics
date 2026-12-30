@@ -113,6 +113,8 @@ interface Withdrawal {
   tuckTarget?: Vector3;
   tuckLeft?: Vector3;
   opening?: boolean;
+  upright?: "straightening" | "done";
+  straightenedS?: number;
   sinkCorner?: FloorPoint;
   sinkTurnedMid?: boolean;
   sinkLowered?: boolean;
@@ -132,19 +134,34 @@ interface Withdrawal {
 // The biped begins rising 0.4 s after the last step. A pause at walking
 // height is shorter than this window even at the coarser service clock.
 const drainboardSettleS = .45;
+/** How fast Optimus straightens its waist under a held load [rad/s], and the longest it takes over it [s]. */
+const straightenRadS = .35;
+const straightenMaxS = 4;
+
+/** `grip` with the waist turned `turn` [rad] towards upright and the loaded arm's shoulder (its joint 0) or elbow (its
+ * joint 3) turned back by as much, which leaves the load's tilt as it was. */
+function straightened(grip: WorkGripSnapshot, turn: number, joint: 0 | 3): WorkGripSnapshot {
+  const angles = grip.angles.map((arm, hand) => hand === grip.hand ? arm.map((v, i) => i === joint ? v - turn : v) : arm);
+  return {...grip, angles, waistPitch: (grip.waistPitch ?? 0) + turn};
+}
 /** One target of the loaded walk clear of the drainboard [m]. A biped is asked for 0.9 1/s times the distance left, and the
- * tray holds its centre of mass 6 to 9 cm ahead of its feet: with 0.16 m between targets it set off at 0.18 m/s from rest,
+ * tray held its centre of mass 6 to 9 cm ahead of its feet: with 0.16 m between targets it set off at 0.18 m/s from rest,
  * tipped onto its toes, caught itself with strides of 12, 21 and 30 cm and fell on the wet floor. Even from the trailing edge
- * of the 55 mm arrival band it stays within BIPED_STANCE_KEEP_M (0.10 + 0.055 = 0.155 m < 0.25 m). */
-const DRAINBOARD_STANCE_STEP_M = .1;
+ * of the 55 mm arrival band it stays within BIPED_STANCE_KEEP_M (0.105 + 0.055 = 0.16 m < 0.25 m). At 0.12 m it lost its
+ * even step, ran on 20 cm and took longer. The way is divided evenly: its last 4 cm cost a stop of their own. */
+const DRAINBOARD_STANCE_STEP_M = .105;
 export function nextDrainboardStepM(advancedM: number, sweepRadiusM: number): number {
-  return Math.min(sweepRadiusM, advancedM + DRAINBOARD_STANCE_STEP_M);
+  return Math.min(sweepRadiusM, advancedM + sweepRadiusM / Math.ceil(sweepRadiusM / DRAINBOARD_STANCE_STEP_M));
 }
 // control.rs dock_off holds planted feet within 20 mm while an arm works.
 const sinkStanceToleranceM = .020;
 const rinseApproachM = .22;
 const rinseHoverM = .13;
 const precisionDockM = .008;
+/** Where the arm-dog works from. With its arm at work the world's controller steps its feet again only from 10 mm off
+ * (`control.rs`), so a tighter dock leaves a gap in which nobody moves: held to 8 mm at the cooler, it stood 9.2 mm off
+ * for the rest of a live shift, the crew waiting for the vegetables. */
+const armDogDockM = .012;
 /** How far a refused last stride can carry a biped's pelvis past its accepted pose [m]. */
 const refusedStrideM = .05;
 const walkInLeaves = {
@@ -1716,6 +1733,21 @@ export class MealWorkcell {
         // controller drives forward even when the next aisle is side-on.
         const heading = motion.yaw - Math.PI / 2;
         const midHeading = motion.yaw - Math.PI / 4;
+        // Lifted out over the sink, the tray has Optimus bent forward at the waist. Carried so, its balance stood 9 to
+        // 10 cm ahead of the middle of its feet, the soles ending at 9.5 cm: it fell turning here, and at its stops on
+        // the way to the board. It straightens up here first, which leaves 4 cm, and only while it stands: with a step
+        // still to come it fell in two of three test starts.
+        const physics = this.options.controller.worldPhysics;
+        if (physics?.has(id) && motion.upright !== "done") {
+          const r = physics.read(id), bent = this.options.cadFleet.saveWorkGrip(id)?.waistPitch ?? 0;
+          motion.upright = r?.controller.standing && !r.fallen ? "straightening" : undefined;
+          if (!r || !motion.upright) return true;
+          motion.straightenedS = (motion.straightenedS ?? 0) + this.stepSeconds;
+          if ((bent < -.02 || (r.angles["waist.pitch"] ?? 0) < -.04) && motion.straightenedS < straightenMaxS) return true;
+          motion.upright = "done";
+          // The tray is let down for the walk with the waist as it is now, its elbow making up for the turn.
+          if (motion.liftGrip) motion.liftGrip = straightened(motion.liftGrip, bent - (motion.liftGrip.waistPitch ?? 0), 3);
+        }
         if (!motion.sinkCorner) {
           const [x, y] = motion.exit;
           // The return aisle runs to the right of the drainboard. Split the
@@ -4020,12 +4052,11 @@ export class MealWorkcell {
                 ? "at-apron"
                 : faceOven,
               toleranceM: loadedSinkStance || loadedDryStance || (articulatedSink && assignment.id === "wash") ? sinkStanceToleranceM :
-                valve && worker.role === "mobile-arm" ? .002 : valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
+                valve && worker.role === "mobile-arm" ? .002 : worker.role === "arm-dog" ? armDogDockM :
+                valve || assignment.id === "wash" || this.sinkPickup(assignment) ||
                   this.coldPickup(assignment) || (worker.archetype === "optimus" && (assignment.id === "pasta-pass" || assignment.id === "dry")) ||
                   (worker.role === "humanoid" && assignment.phase === "deliver")
                 ? precisionDockM
-                : worker.role === "arm-dog"
-                ? 0.012
                 : 0.035,
             }
             : parkRoute ? {yaw: Math.PI / 2, faceDockOnApproach: "at-apron", toleranceM: .035} : undefined,
@@ -4525,6 +4556,15 @@ export class MealWorkcell {
           if ((withdraw.source === "sink" && a?.id === "board" ||
               withdraw.source === "pasta" && a?.id === "pasta-pass" && this.at.y >= height) && withdraw.loadUpInWrist &&
               r.archetype_id === "optimus") {
+            const grip = withdraw.upright === "straightening" ? cad.saveWorkGrip(r.id) : undefined;
+            if (grip?.waistPitch !== undefined && grip.waistPitch < 0) {
+              // The shoulder turns back no further than it was at the lift, the upper arm clear of the chest there; the
+              // elbow does the rest.
+              const turn = Math.min(-grip.waistPitch, straightenRadS * this.stepSeconds);
+              const lifted = withdraw.liftGrip?.angles[grip.hand]?.[0] ?? -Infinity;
+              const shoulder = Math.min(turn, Math.max(0, grip.angles[grip.hand]![0]! - lifted));
+              cad.restoreWorkGrip(r.id, grip, 1, straightened(straightened(grip, shoulder, 0), turn - shoulder, 3));
+            }
             cad.levelWorkLoad(r.id, withdraw.loadUpInWrist, this.stepSeconds, Math.max(0, height - this.at.y));
             continue;
           }

@@ -1473,6 +1473,41 @@ test("a load put in a robot's hands weighs on its feet, and it stands holding it
   }
 }, 300_000);
 
+test("Optimus bent over the washed tray in one hand keeps its balance over its soles where it stands, read as late as on the page", async () => {
+  const id = "optimus-01", dt = 1 / 30, fleet = new CommissaryFleetController(undefined, "service");
+  const inner = new WorldFleet(await bindings(), worldRobotModels());
+  fleet.useWorldPhysics(new DelayedWorldPhysics(inner, 2));
+  try {
+    // The waist and the left arm as it holds the tray until it has straightened up; the right arm is free.
+    fleet.armPosture = robot => robot === id ? { "waist.yaw": 0, "waist.pitch": -.23, "left.shoulder.pitch": 1.3, "left.shoulder.roll": -.155,
+      "left.shoulder.yaw": .114, "left.elbow": .538 } : null;
+    let ahead = -Infinity, stood = 0;
+    const run = (seconds: number) => {
+      for (let i = 0; i < seconds / dt; i++) {
+        fleet.setPayload(id, 2.2174, [.62, .16, 1.05], true);
+        fleet.step(dt, IDLE as never);
+        const r = inner.read(id)!, [left, right] = r.controller.feet;
+        expect(r.fallen, `on its feet after ${stood} standing ticks`).toBe(false);
+        if (!r.controller.standing || !fleet.isTaskDocked(id)) continue;
+        stood++;
+        const dx = r.controller.dcm[0] - (left!.at[0] + right!.at[0]) / 2, dy = r.controller.dcm[1] - (left!.at[1] + right!.at[1]) / 2;
+        ahead = Math.max(ahead, dx * Math.cos(r.yaw) + dy * Math.sin(r.yaw));
+      }
+    };
+    // Up the middle aisle with the tray: it stops, waits, and walks on a metre, as behind a robot in its way.
+    for (const [path, seconds] of [[[[7.6, 4.2, 0], [7.6, 5.2, 0]], 22], [[[7.6, 6.2, 0]], 14], [[[7.6, 7.2, 0]], 14]] as [Vec3[], number][]) {
+      fleet.setTaskPath(id, path, "Carry washed produce to the board", { yaw: Math.PI / 2, toleranceM: .035 });
+      run(seconds);
+    }
+    console.log(`stood ${stood} ticks, capture point at most ${(ahead * 1e3).toFixed(0)} mm ahead of its feet's middle`);
+    expect(stood).toBeGreaterThan(300);
+    // The sole ends 95 mm ahead of its middle.
+    expect(ahead).toBeLessThan(.095);
+  } finally {
+    fleet.useWorldPhysics(null);
+  }
+}, 300_000);
+
 test("an Optimus hand closing in the world makes no contacts among its own fingers", async () => {
   // A hand's palm and finger hulls are coarser than the fingers: curled, they pressed into one another (eight contacts
   // a pair, 900 culled in one substep) until the world was told they do not collide with one another.

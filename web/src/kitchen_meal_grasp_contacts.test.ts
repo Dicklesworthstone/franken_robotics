@@ -755,7 +755,7 @@ test("Optimus carries the washed tray from the wet sink to board support under 2
   robot.yaw_rad = yaw;
   washedTrayAtSink(batch, cell, localProps, id);
   let packet = controller.step(dt, idleCamera);
-  let heldTicks = 0, clearedDrainboard = false, minPivotYaw = Infinity;
+  let heldTicks = 0, clearedDrainboard = false, minPivotYaw = Infinity, ahead = -Infinity, bent = 0;
   try {
     for (let tick = 0; tick < 180 * 30; tick++) {
       cell.beforeStep(dt, packet);
@@ -769,6 +769,15 @@ test("Optimus carries the washed tray from the wet sink to board support under 2
         throw new Error(`Delayed board delivery fixture strike at tick ${packet.tick}: ${JSON.stringify(hit)}`);
       }
       if (robot.mission_leg === "Face the board aisle") minPivotYaw = Math.min(minPivotYaw, reading.yaw);
+      // From the turn at the sink to the board, how far its balance gets ahead of the middle of its feet as it stands.
+      const {feet: [left, right], dcm} = reading.controller, leg = robot.mission_leg;
+      if (batch.lots.produce.holder === id && batch.assignments.get(id)?.phase === "deliver" && reading.controller.standing &&
+          !(controller.isTaskDocked(id) && cell["withdrawals"].get(id)?.cleared) &&
+          (leg === "Face the board aisle" || leg === "Clear the drainboard" || cell["withdrawals"].get(id)?.cleared)) {
+        ahead = Math.max(ahead, (dcm[0] - (left!.at[0] + right!.at[0]) / 2) * Math.cos(reading.yaw) +
+          (dcm[1] - (left!.at[1] + right!.at[1]) / 2) * Math.sin(reading.yaw));
+        bent = Math.min(bent, reading.angles["waist.pitch"]!);
+      }
       const withdraw = cell["withdrawals"].get(id);
       if (withdraw?.cleared) {
         expect(withdraw.sinkLowered).toBe(false);
@@ -780,6 +789,10 @@ test("Optimus carries the washed tray from the wet sink to board support under 2
       }
       if (batch.completed.has("board")) break;
     }
+    console.log(`washed tray, sink to board: balance at most ${(ahead * 1e3).toFixed(0)} mm ahead of its feet's middle, waist bent ${(-bent).toFixed(2)} rad`);
+    // Its soles end 95 mm ahead of their middle; bent over the tray, it stood with its balance beyond them.
+    expect(ahead).toBeLessThan(.07);
+    expect(bent).toBeGreaterThan(-.1);
     expect(clearedDrainboard).toBe(true);
     expect(minPivotYaw).toBeGreaterThan(-0.25);
     expect(heldTicks).toBeGreaterThan(2000);

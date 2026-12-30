@@ -321,6 +321,48 @@ test("the arm-dog brings the raw vegetables from the cooler to the sink, walks o
   }
 }, 600000);
 
+test("the arm-dog standing nine millimetres off its place at the cooler takes the tray from there", async () => {
+  const { cell, controller, world, measured } = await workcell(false);
+  const batch = new KitchenMealService(stations, measured, "one-cook-dog", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  try {
+    const { id } = controller.robots.find(r => r.archetype_id === "quad-arm")!, dt = 1 / 30;
+    const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+    const robot = () => controller.robots.find(r => r.id === id)!;
+    const off = () => Math.hypot(robot().pose.t[0] - robot().goal_pos_m[0], robot().pose.t[1] - robot().goal_pos_m[1]);
+    let packet = controller.snapshot(), docked = 0, moved = 0, lifted = 0, offAtMove = 0;
+    for (let i = 1; i <= 120 * 30 && !lifted; i++) {
+      cell.beforeStep(dt, packet);
+      packet = controller.step(dt, idle);
+      cell.afterStep(packet);
+      expect(world.read(id)!.fallen).toBe(false);
+      if (moved && !offAtMove) offAtMove = off();
+      docked = batch.assignments.get(id)?.id === "produce" && robot().workArm && controller.isTaskDocked(id) ? docked + 1 : 0;
+      if (!moved && docked === 15) {
+        // Its place moves back from the shelf until it stands 9.2 mm off it, as it stood on the live page.
+        const { pose, goal_pos_m: goal, task } = robot(), back = [-Math.cos(task!.dockYaw), -Math.sin(task!.dockYaw)] as const;
+        const dx = goal[0] - pose.t[0], dy = goal[1] - pose.t[1], along = dx * back[0] + dy * back[1];
+        const away = Math.sqrt(along ** 2 - dx * dx - dy * dy + .0092 ** 2) - along;
+        const place: [number, number, number] = [goal[0] + away * back[0], goal[1] + away * back[1], 0];
+        robot().goal_pos_m = place;
+        robot().active_path = [place];
+        robot().active_path_idx = 0;
+        cell["docks"].set(id, [place[0], place[1]]);
+        moved = i;
+      }
+      if (batch.lots.produce.holder === id) lifted = i;
+    }
+    expect(moved * dt).toBeGreaterThan(0);
+    // Inside the 10 mm from which its controller steps its feet again: nothing but the arm can close the rest.
+    expect(offAtMove).toBeGreaterThan(.008);
+    expect(offAtMove).toBeLessThan(.0125);
+    expect(lifted * dt).toBeGreaterThan(moved * dt);
+  } finally {
+    controller.useWorldPhysics(null);
+    cell.dispose();
+  }
+}, 600000);
+
 test.each([4.5, 4.7])("the cook who comes round the arm-dog to wash the second tray keeps to the part of her detour still ahead (from x %d m)", async (x) => {
   const { cell, controller, contacts, measured } = await workcell(false);
   controller.useWorldPhysics(null);

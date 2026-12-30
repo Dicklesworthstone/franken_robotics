@@ -3501,10 +3501,11 @@ export class CommissaryFleetController {
     }
     const work = this.armPosture?.(robot.id) ?? null;
     if (robot.archetype_id !== "optimus" || !docking) return work;
-    // On the final step toward the board the free thumb can swing into the
-    // table. Keep it back as the tray unloads, too. A delayed reading from
-    // outside the dock must not start the swing at the rinse supply.
-    const station = robot.task?.balanceReach && robot.payload?.counterbalance && fleet.read(robot.id)?.station;
+    // Standing with the washed tray in one hand, Optimus has its centre of mass at its toes: the free arm hangs back
+    // wherever it stands, at the sink, at a stop on its way and at the board, where its thumb could meet the table. Let
+    // forward at a stop, that arm took the balance over the toes, and the robot had to catch itself, ran after its load
+    // and could fall. A delayed reading from outside the dock must not start the swing at the rinse supply.
+    const station = robot.payload?.counterbalance && fleet.read(robot.id)?.station;
     const atReach = station && Math.hypot(station[0] - robot.goal_pos_m[0], station[1] - robot.goal_pos_m[1]) < BIPED_STANCE_KEEP_M;
     const balance = !robot.payload && robot.task?.balanceReach ? "reach"
       : atReach || fleet.synchronousReadback === true && robot.payload?.counterbalance;

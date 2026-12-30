@@ -1532,6 +1532,157 @@ test("Optimus seats both pads on the cooler bar with one tick of world readback 
   cell.dispose();
 }, 120_000);
 
+test.each([30, 32])("an unheld sink tray lets go of a hand with its bar between finger and thumb at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  try {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage"), dt = 1 / hz;
+    cell.start(batch.mode, batch.menu, batch);
+    for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot, lot = batch.lots.produce, kg = lot.kg;
+    controller.robots = [robot];
+    // The default crew's shift in the world, readings six ticks late, from t = 271. The index finger stands below the bar and
+    // the thumb above it. The pickup is passed on after eight seconds. Then every step off the finger pressed the thumb into
+    // the steel, so the hand stayed and the robot stood in front of the sink for the rest of the shift.
+    robot.pose.t = [2.229748569669, 18.251857729605, 0];
+    robot.pose.q = [-.000002358880, .000003205368, .707106438717, .707107123644];
+    robot.roll_rad = .000001197111; robot.pitch_rad = .000007869037; robot.yaw_rad = 1.570795358166;
+    robot.joints.physics = "frankensim-world";
+    robot.joints.world_root = [-.000000358106, -.000002667806, .967181420173];
+    robot.joints.leg_angles_rad = {"waist.yaw": .000000052005, "waist.pitch": -.220005344476};
+    lot.at = "sink";
+    localProps["deposited"].set("produce", {at: "sink", pose: {
+      p: [2.092986669448, 18.91542567531, .92644261624],
+      q: [-.000403167980, .000549280573, .707283114507, .706930075524],
+    }});
+    const goal: [number, number] = [2.233218404154, 18.254539443235];
+    controller.setTaskPath(id, [[...goal, 0]], "Collect washed tray", {yaw: Math.PI / 2, toleranceM: .008});
+    robot.task!.holding = true;
+    const frame = controller.snapshot(), job = {id: "board", worker: id, phase: "collect", progress: 0, station: "sink"} as const;
+    batch.assignments.set(id, job);
+    cadFleet.sync(frame.robots, id, null, false);
+    const prior = cadFleet.saveWorkGrip(id)!;
+    const fingers = [-.773156738281, -.889130249023, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.613227539062, -.542718505859, -.651262207031];
+    const arm = (angles: number[]) => expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2,
+      angles: [prior.angles[0]!, [...angles, ...fingers]], waistPitch: -.22, waistYaw: 0,
+      carryAttitude: [-.124426822692, .162200830263, -.392839855569, .896596734510]})).toBe(true);
+    arm([1.1465, -.1186, -.11684, .25877, .51723, -.31889, .4972]);
+    localProps.update(batch);
+    const cargo = localProps.physical(batch), carrying = new Map([[id, "produce" as const]]);
+    contacts.resolve(cadFleet, frame, frame, [], () => {}, cargo, carrying, dt, []);
+    const crew = cell["workers"](frame);
+    cell["docks"].set(id, goal);
+    cell["handStages"].set(id, {key: "board/collect/sink/", step: 7, closing: true});
+    cell["claimedTarget"].set(id, cell["target"](job)!);
+    cell["ready"].set(id, true);
+    cell["stepSeconds"] = dt;
+    // The reach as the shift asked for it on each of those ticks.
+    contacts.resolve(cadFleet, frame, frame, [], () => arm([1.1695, -.11089, -.11143, .24788, .44151, -.39799, .46484]),
+      cargo, carrying, dt, []);
+    expect(contacts.last?.agents.get(id)?.fraction).toBeLessThan(.02);
+    for (let tick = 0; tick <= 8 * hz && !batch.pickupHandoffs.length; tick++) cell["clearBlockedPickups"](batch, crew, frame, dt);
+    expect(batch.pickupHandoffs).toEqual([expect.objectContaining({worker: id, job: "board", fixture: "vessel:produce"})]);
+    expect(cell["releasing"].get(id)).toMatchObject({unheld: true, blockedOnVessel: true, unopposedPad: true});
+    const near = () => contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .006).filter(c => c.a.link?.includes(".hand."));
+    // The finger's normal points down and the thumb's up.
+    expect(near().some(c => c.a.link === "left.hand.index.pip" && c.normal[2] < -.8)).toBe(true);
+    expect(near().some(c => c.a.link === "left.hand.thumb.ip" && c.normal[2] > .8)).toBe(true);
+    const tray = structuredClone(contacts.world.committedPose("produce")?.root);
+    const worker = crew.find(w => w.id === id)!;
+    for (let tick = 0; tick < 3 * hz && !cell["releasing"].get(id)?.exit; tick++) {
+      cell["accept"](frame, frame);
+      expect(contacts.last?.agents.get(id)?.contacts.some(c => !c.compliant && c.penetrating)).toBe(false);
+      cell["releasingHandle"](worker);
+    }
+    // Both are off the steel, and the robot is told to step back from the sink.
+    expect(near()).toHaveLength(0);
+    const exit = cell["releasing"].get(id)?.exit;
+    expect(exit).toBeDefined();
+    // Its first step bends the knees and lowers the body by ten centimetres, as recorded in the same shift:
+    // time [s], place, height, then hip, knee and ankle. The open hand must not come down on the tray with it.
+    const sinking = [
+      [0, 2.2294, 18.252, .9679, .3356, -.6475, .311], [.2, 2.2291, 18.2514, .9652, .3446, -.6673, .3199],
+      [.3, 2.2291, 18.2497, .9542, .3836, -.7426, .3555], [.4, 2.2291, 18.2483, .9379, .4367, -.8425, .403],
+      [.5, 2.2289, 18.2475, .9184, .4937, -.9498, .4538], [.6, 2.225, 18.2437, .8984, .5505, -1.0482, .4968],
+      [.7, 2.2159, 18.2365, .8843, .5946, -1.1113, .5171], [.8, 2.2017, 18.2251, .8767, .6261, -1.141, .512],
+    ];
+    let before = frame, back = 0, refused = 0;
+    for (let tick = 1; tick < 8 * hz && cell["releasing"].has(id); tick++) {
+      const t = tick * dt, k = Math.min(sinking.length - 2, sinking.findLastIndex(row => row[0]! <= t));
+      const [a, b] = [sinking[k]!, sinking[k + 1]!], u = Math.min(1, (t - a[0]!) / (b[0]! - a[0]!));
+      const [, x, y, z, hip, knee, ankle] = a.map((v, i) => v + (b[i]! - v) * u);
+      // In the world the robot walks on at a quarter of a metre per second, and stands still while the sweep refuses its arm.
+      if (t > .8 && contacts.last!.agents.get(id)!.fraction > .5) back += .25 * dt;
+      robot.pose.t = [x!, y! - back, 0];
+      robot.joints.world_root = [0, 0, z!];
+      robot.joints.leg_angles_rad = {...robot.joints.leg_angles_rad, ...Object.fromEntries(["left", "right"].flatMap(side =>
+        [[side + ".hip.pitch", hip!], [side + ".knee", knee!], [side + ".ankle.pitch", ankle!]]))};
+      const now = controller.snapshot();
+      cell["accept"](before, now);
+      if (contacts.last!.agents.get(id)!.fraction < .5) refused++;
+      cell["releasingHandle"](cell["workers"](now).find(w => w.id === id)!);
+      before = now;
+    }
+    expect({refused, released: !cell["releasing"].has(id)}).toEqual({refused: 0, released: true});
+    expect(contacts.world.committedPose("produce")?.root).toEqual(tray);
+    expect(lot).toMatchObject({at: "sink", holder: null, kg});
+  } finally {
+    cell.dispose();
+  }
+});
+
+test.each([30, 32])("a finger that slid over the bar of an unheld sink tray moves off it at %i Hz", async hz => {
+  const {lab, stations, controller, cadFleet, contacts, cell, localProps} = await fittedWorkcell("cold-start");
+  try {
+    const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone", "storage"), dt = 1 / hz;
+    cell.start(batch.mode, batch.menu, batch);
+    for (const step of ["board-setup", "produce", "water", "base", "beans", "dry", "wash"] as const) batch.completed.add(step);
+    const robot = controller.robots.find(r => r.archetype_id === "optimus")!, {id} = robot, lot = batch.lots.produce, kg = lot.kg;
+    controller.robots = [robot];
+    // The default crew's shift in the world, readings six ticks late, from t = 280.8. The pickup has been passed on and the hand
+    // came up round the bar until the index finger lay on top of it. Opening the hand then pressed that finger into the steel at
+    // every tick, and the robot stood in front of the sink for the rest of the shift.
+    robot.pose.t = [2.229868276198, 18.250857268919, 0];
+    robot.pose.q = [-.000002346405, .000003202152, .707106478463, .707107083899];
+    robot.roll_rad = .000001210206; robot.pitch_rad = .000007846844; robot.yaw_rad = 1.570795470584;
+    robot.joints.physics = "frankensim-world";
+    robot.joints.world_root = [-.00000038282, -.000002663851, .96717969657];
+    robot.joints.leg_angles_rad = {"waist.yaw": .000000032573, "waist.pitch": -.220005348441};
+    lot.at = "sink";
+    localProps["deposited"].set("produce", {at: "sink", pose: {
+      p: [2.092986669448, 18.91542567531, .92644261624],
+      q: [-.000403167980, .000549280573, .707283114507, .706930075524],
+    }});
+    controller.setTaskPath(id, [[2.229868276198, 18.250857268919, 0]], "Withdraw from blocked pickup", {yaw: Math.PI / 2, toleranceM: .035});
+    const frame = controller.snapshot();
+    cadFleet.sync(frame.robots, id, null, false);
+    const prior = cadFleet.saveWorkGrip(id)!;
+    expect(cadFleet.restoreWorkGrip(id, {...prior, hand: 1, activeMask: 2, waistPitch: -.22, waistYaw: 0, angles: [prior.angles[0]!,
+      [.90884, -.13799, -.13, .64003, .38137, -.09442, .55383, -.5937, -.68275, -.9, -1.035, -.9, -1.035, -.9, -1.035, -.52112, -.4139, -.49667]]})).toBe(true);
+    localProps.update(batch);
+    contacts.resolve(cadFleet, frame, frame, [], () => {}, localProps.physical(batch), new Map(), dt, []);
+    cell["releasing"].set(id, {job: "board", station: "sink", object: "produce", unheld: true, blockedByOwnArm: false, blockedOnVessel: true,
+      unopposedPad: true, waistPitch: -.22, clearOfStation: false, stance: [2.229868276198, 18.250857268919], yaw: Math.PI / 2,
+      target: new Vector3(2.08989, 1.06872, -18.75585), wristAtRelease: new Quaternion(-.378576339327, .751346852565, -.176037791742, .511046532441)});
+    cell["stepSeconds"] = dt;
+    const near = () => contacts.world.gapsBetween({agent: id}, {agent: "produce"}, .006).filter(c => c.a.link?.includes(".hand."));
+    expect(near().some(c => c.a.link === "left.hand.index.pip" && c.normal[1] < -.6 && c.normal[2] > .7)).toBe(true);
+    const tray = structuredClone(contacts.world.committedPose("produce")?.root);
+    const worker = cell["workers"](frame).find(w => w.id === id)!;
+    for (let tick = 0; tick < 3 * hz && !cell["releasing"].get(id)?.exit; tick++) {
+      cell["accept"](frame, frame);
+      expect(contacts.last?.agents.get(id)?.contacts.some(c => !c.compliant && c.penetrating)).toBe(false);
+      cell["releasingHandle"](worker);
+    }
+    // The hand is off the steel, and the robot is told to step back from the sink.
+    expect(near()).toHaveLength(0);
+    expect(cell["releasing"].get(id)?.exit).toBeDefined();
+    expect(contacts.world.committedPose("produce")?.root).toEqual(tray);
+    expect(lot).toMatchObject({at: "sink", holder: null, kg});
+  } finally {
+    cell.dispose();
+  }
+});
+
 test.each([[30, "index stop"], [32, "index stop"], [30, "below rim"], [32, "below rim"],
   [30, "above tray"], [32, "above tray"]] as const)(
   "an unheld cooler tray lets the stopped Optimus index withdraw at %i Hz (%s)", async (hz, start) => {

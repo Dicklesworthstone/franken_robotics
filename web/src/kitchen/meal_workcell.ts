@@ -431,7 +431,9 @@ export class MealWorkcell {
       clearOfStation?: boolean;
       blockedByOwnArm?: boolean;
       blockedOnVessel?: boolean;
-      armBodyClear?: { origin: Vector3; normal: Vector3; deadlineS: number };
+      /** Height in the room [m] the empty hand keeps while the robot steps back from the vessel. */
+      exitHandHeightM?: number;
+      armBodyClear?:{ origin: Vector3; normal: Vector3; deadlineS: number };
       unopposedPad?: boolean;
       clearFinger?: Vector3;
       leftTarget?: Vector3;
@@ -4677,6 +4679,15 @@ export class MealWorkcell {
           // the first step back can pin the other glove to a rack. Let the
           // arm motors withdraw along the measured fixture normal.
           cad.setWorkTarget(r.id, null, .048, this.stepSeconds, undefined, { returnToGait: true });
+        } else if (releasing.unheld && releasing.blockedOnVessel && r.archetype_id === "optimus" && r.joints.world_root &&
+            cad.readToolFrame(r.id, this.at, this.toolAttitude)) {
+          // The first step back bends the knees and lowers the body by ten centimetres. An arm that kept its
+          // angles would put the open hand down on the tray, so the hand keeps its height in the room.
+          releasing.exitHandHeightM ??= this.at.y;
+          const rise = Math.max(0, Math.min(.28 * this.stepSeconds, releasing.exitHandHeightM - this.at.y));
+          const selfContacts = move?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
+          cad.setWorkTarget(r.id, this.at.clone().setY(this.at.y + rise), .055, this.stepSeconds,
+            releasing.waistPitch, { precision: "carry", selfContacts });
         }
         continue;
       }
@@ -4834,8 +4845,15 @@ export class MealWorkcell {
             // normal and let the arm motors separate their contacting housings.
             const hand = this.contacts.grasp.hand(r.id, cad, releasing.object);
             const gap = 2 * this.contacts.world.skin;
-            const nearby = hand.selectors.flatMap(s => this.contacts.world.gapsBetween(s, {agent: releasing.object}, gap));
+            const pads = hand.selectors.flatMap(s => this.contacts.world.gapsBetween(s, {agent: releasing.object}, gap));
+            // A finger can also lie on the steel behind its pad, slid over the bar. Opening would press it in.
+            const nearby = pads.length ? pads : this.contacts.world.gapsBetween({agent: r.id}, {agent: releasing.object}, gap)
+              .filter(c => c.a.link?.includes(".hand."));
             const touch = nearby.sort((a,b) => a.gap_m-b.gap_m)[0];
+            // With the bar between finger and thumb, a step off the one presses the other into the steel, and the
+            // sweep refuses all of it. The hand then opens about the bar first.
+            const between = touch && this.contacts.world.gapsBetween({agent: r.id}, {agent: releasing.object}, gap)
+              .some(c => new Vector3(...c.normal).dot(new Vector3(...touch.normal)) < 0);
             if (touch) {
               const [nx, ny, nz] = touch.normal, n = new Vector3(nx, nz, -ny);
               const travel = Math.min(gap - touch.gap_m, .18 * this.stepSeconds);
@@ -4843,7 +4861,7 @@ export class MealWorkcell {
             }
             const selfContacts = this.contacts.last?.agents.get(r.id)?.contacts.filter(c => c.a.agent === r.id && c.b.agent === r.id);
             cad.setWorkTarget(r.id, this.at.clone().add(delta), opening, this.stepSeconds,
-              releasing.waistPitch, {precision: touch ? "carry" : "approach", selfContacts});
+              releasing.waistPitch, {precision: touch && !between ? "carry" : "approach", selfContacts});
             continue;
           }
           // Keep the actual thumb, fingers and wrist orientation while pulling the empty

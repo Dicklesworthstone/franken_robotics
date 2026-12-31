@@ -53,10 +53,10 @@ fn bridge_fsim_decouple_plain() {
         .duration_since(UNIX_EPOCH)
         .expect("system clock after epoch")
         .as_nanos();
-    let work = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("ubr-03-plain-{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&work).expect("create private lane directory");
-    let work = work.canonicalize().expect("resolve lane directory");
+    let work = lane_scratch_outside_root(
+        &root,
+        &format!("ubr-03-plain-{}-{stamp}", std::process::id()),
+    );
     assert!(
         !work.starts_with(&root),
         "lane scratch must live outside checkout: {work:?}"
@@ -155,4 +155,59 @@ fn build_pinned_e2e_tool(root: &Path, work: &Path) -> PathBuf {
     let tool = target.join("debug/frob-e2e");
     assert!(tool.is_file(), "pinned frob-e2e missing: {tool:?}");
     tool
+}
+
+/// Choose a scratch directory outside `root`. Prefers `CARGO_TARGET_TMPDIR` when
+/// the build target sits outside the checkout (orchestrator lanes), and falls
+/// back to `BIG_SCRATCH` / `TMPDIR` / `std::env::temp_dir()` / `/tmp` when RCH
+/// rewrites `CARGO_TARGET_DIR` inside `<checkout>/.rch-target-*`.
+fn lane_scratch_outside_root(root: &Path, name: &str) -> PathBuf {
+    let mut candidates = vec![PathBuf::from(env!("CARGO_TARGET_TMPDIR"))];
+    for var in ["BIG_SCRATCH", "TMPDIR"] {
+        if let Some(val) = std::env::var_os(var)
+            && !val.is_empty()
+        {
+            candidates.push(PathBuf::from(val));
+        }
+    }
+    candidates.push(std::env::temp_dir());
+    let fallback = PathBuf::from("/tmp");
+    if fallback.is_dir() {
+        candidates.push(fallback);
+    }
+    let base = candidates
+        .into_iter()
+        .find(|cand| {
+            let _ = fs::create_dir_all(cand);
+            cand.is_dir()
+                && !cand
+                    .canonicalize()
+                    .unwrap_or_else(|_| cand.clone())
+                    .starts_with(root)
+        })
+        .expect("find scratch base directory outside checkout");
+    let work = base.join(name);
+    fs::create_dir_all(&work).expect("create private lane directory");
+    work.canonicalize().expect("resolve lane directory")
+}
+
+#[test]
+fn lane_scratch_selection_stays_outside_checkout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("resolve workspace root");
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_nanos();
+    let work = lane_scratch_outside_root(
+        &root,
+        &format!("ubr-03-scratch-unit-{}-{stamp}", std::process::id()),
+    );
+    assert!(work.is_dir());
+    assert!(
+        !work.starts_with(&root),
+        "lane scratch must live outside checkout even under RCH target dirs: {work:?}"
+    );
 }

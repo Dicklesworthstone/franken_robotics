@@ -2910,4 +2910,113 @@ describe('meal traffic decisions with a robot', () => {
     // Must move off x = 1.32 into a bay with full pivot turn clearance from the wall.
     expect(dest[0]).toBeGreaterThan(1.40);
   });
+
+  test('escape() falls back beyond 9 m when a fallen robot closes the east exit of the sink aisle', () => {
+    const walk = walkMap();
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const dog: TrafficAgent = {
+      id: 'quad-arm-01', kind: 'robot', activity: 'idle', position: [2.01, 17.22], yaw: -2.65,
+      footprint: [[1.19, 17.07], [1.42, 16.63], [2.82, 17.38], [2.59, 17.82]],
+    };
+    const cook: TrafficAgent = {
+      id: 'chef-prep', kind: 'person', activity: 'crossing', position: [2.41, 17.87], yaw: -0.12,
+      carrying_kg: 2.5,
+      footprint: [[2.16, 17.55], [2.66, 17.55], [2.66, 18.18], [2.16, 18.18]],
+    };
+    const optimusDown: TrafficAgent = {
+      id: 'optimus-01', kind: 'robot', activity: 'down', position: [3.46, 16.89], yaw: 0,
+      footprint: [[2.90, 16.65], [4.10, 16.65], [4.10, 18.70], [2.90, 18.70]],
+    };
+    traffic.observe(0, [dog, cook, optimusDown]);
+    traffic.plan(cook.id, cook.position, [1.80, 12.77], Math.PI / 2);
+    const dogTrack = traffic['tracks'].get(dog.id)!;
+    const cookTrack = traffic['tracks'].get(cook.id)!;
+    const priv = traffic as unknown as {
+      corridorOf(t: unknown): unknown;
+      zonesFor(t: unknown): unknown[];
+      escape(t: unknown, avoid: unknown[], hard: unknown[]): FloorPoint[] | null;
+    };
+    const escapeRoute = priv.escape(dogTrack, [priv.corridorOf(cookTrack)], priv.zonesFor(dogTrack));
+    expect(escapeRoute).not.toBeNull();
+    const bay = escapeRoute!.at(-1)!;
+    // Must leave the sink pocket via the west aisle to open turn-clear floor without entering Optimus's lying box.
+    expect(bay[1]).toBeLessThan(16.0);
+    for (const [x, y] of escapeRoute!) {
+      expect(x > 2.90 && x < 4.10 && y > 16.65 && y < 18.70).toBe(false);
+    }
+    // canPark rejects an occupied bay on/beside Optimus; clearParkingBay moves off the sink pocket.
+    expect(traffic.canPark(dog.id, [3.46, 16.89])).toBe(false);
+    expect(traffic.canPark(dog.id, [7.5, 15.2])).toBe(true);
+    expect(traffic.parkBlockedByDown(dog.id, [3.46, 16.89])).toBe(true);
+    const relocated = traffic.clearParkingBay(dog.id, [[2.10, 18.30], [1.80, 13.05]]);
+    expect(relocated).not.toBeNull();
+    expect(Math.hypot(relocated![0] - 2.10, relocated![1] - 18.30)).toBeGreaterThan(1.5);
+  });
+
+  test('replan() emits detour when a fallen robot bends a route, and go when the direct path is clear of it', () => {
+    const walk = walkMap();
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const dog = robotAgent('quad-arm-01', 'quad-arm', 2.0, 17.5, 0, 'idle');
+    const optimusDown: TrafficAgent = {
+      id: 'optimus-01', kind: 'robot', activity: 'down', position: [3.46, 16.89], yaw: 0,
+      footprint: [[2.90, 16.65], [4.10, 16.65], [4.10, 18.70], [2.90, 18.70]],
+    };
+    traffic.observe(0, [dog, optimusDown]);
+    const bent = traffic.plan(dog.id, dog.position, [6.95, 1.55]);
+    expect(bent.state).toBe('detour');
+    expect(bent.route.length).toBeGreaterThan(1);
+    // Negative control: a short unobstructed move clear of the fallen robot remains a direct go.
+    const clearTraffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const dogSouth = robotAgent('quad-arm-01', 'quad-arm', 7.0, 4.0, 0, 'idle');
+    clearTraffic.observe(0, [dogSouth, optimusDown]);
+    const direct = clearTraffic.plan(dogSouth.id, dogSouth.position, [6.95, 1.55]);
+    expect(direct.state).toBe('go');
+    expect(clearTraffic.parkBlockedByDown(dogSouth.id, [6.95, 1.55])).toBe(false);
+  });
+
+  test('loaded cook pinned thigh-to-thigh against a stationary unladen robot holds while the robot steps clear, but never moves a down robot', () => {
+    const openWalk = new KitchenWalkMap(8, 8, [], 0.30, 1.85);
+    const traffic = new MealTraffic(openWalk, 8, 8);
+    // Box the loaded cook into the NW corner behind a fallen robot on the east and a queued arm-dog on the south,
+    // mirroring the sink pocket where she cannot step back without backing into the fixture.
+    const cook: TrafficAgent = {
+      id: 'chef-prep', kind: 'person', activity: 'crossing', position: [0.35, 7.65], yaw: -Math.PI / 2, carrying_kg: 2.5,
+      footprint: [[0.15, 7.45], [0.55, 7.45], [0.55, 7.85], [0.15, 7.85]],
+    };
+    const fallen: TrafficAgent = {
+      id: 'optimus-01', kind: 'robot', activity: 'down', position: [1.50, 7.40], yaw: 0,
+      footprint: [[1.10, 6.75], [2.20, 6.75], [2.20, 7.95], [1.10, 7.95]],
+    };
+    const dogInit = robotAgent('quad-arm-01', 'quad-arm', 0.65, 6.60, 0, 'crossing');
+    traffic.observe(0, [cook, dogInit, fallen]);
+    const dogPlan = traffic.plan(dogInit.id, dogInit.position, [1.50, 7.40]);
+    expect(dogPlan.state).toBe('queue');
+    // Place the arm-dog already arrived at its queue bay so !moving(dog), and pin the cook against it.
+    const q = dogPlan.route.at(-1)!;
+    const dog = robotAgent('quad-arm-01', 'quad-arm', q[0], q[1], 0, 'crossing');
+    traffic.observe(0.1, [cook, dog, fallen]);
+    traffic.plan(cook.id, cook.position, [1.0, 2.0]);
+    const blockers = new Map<string, TrafficBlocker>([
+      [cook.id, {fraction: 0, agents: [dog.id], away: {[dog.id]: [0, 1]}}],
+    ]);
+    // Advance past TRAFFIC_STALL_S if the cook initially yields, or verify immediate peer separation when boxed in.
+    for (let step = 1; step <= 12; step++) {
+      traffic.observe(0.2, [cook, dog, fallen], blockers);
+      if (traffic.current(dog.id)?.state === 'make-way') break;
+    }
+    expect(traffic.current(dog.id)?.state).toBe('make-way');
+    expect(traffic.current(dog.id)?.reason).toBe('separate from chef-prep');
+    expect(traffic.current(cook.id)?.state).toBe('hold');
+    expect(traffic.current(cook.id)?.facing).toBe(cook.yaw);
+
+    // Negative control: if the pinned robot is down, traffic must never ask it to make way.
+    const downTraffic = new MealTraffic(openWalk, 8, 8);
+    const downDog: TrafficAgent = {...dog, activity: 'down'};
+    downTraffic.observe(0, [cook, downDog, fallen]);
+    downTraffic.plan(cook.id, cook.position, [1.0, 2.0]);
+    for (let step = 1; step <= 12; step++) {
+      downTraffic.observe(0.2, [cook, downDog, fallen], blockers);
+    }
+    expect(downTraffic.current(downDog.id)).toBeUndefined();
+  });
 });

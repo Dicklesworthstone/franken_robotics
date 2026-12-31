@@ -1266,10 +1266,21 @@ export class MealWorkcell {
     for (const actor of this.options.controller.robots) {
       const spec = ARCHETYPE_CATALOG[actor.archetype_id];
       if (!spec || actor.id === worker.id || keepsPath) continue;
+      if (this.fallenS.has(actor.id)) {
+        const lying = this.outline(actor.id, () => this.lyingFootprint(actor.id));
+        if (lying.length) {
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const [lx, ly] of lying) {
+            x0 = Math.min(x0, lx); y0 = Math.min(y0, ly); x1 = Math.max(x1, lx); y1 = Math.max(y1, ly);
+          }
+          add(actor.id, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2);
+          continue;
+        }
+      }
       const {halfX, halfY} = trafficChassisFootprint(actor.yaw_rad, spec);
       add(actor.id, actor.pose.t[0], actor.pose.t[1], halfX, halfY);
       const park = this.waiting.get(actor.id);
-      if (park && !this.batch?.assignments.has(actor.id)) {
+      if (park && !this.fallenS.has(actor.id) && !this.batch?.assignments.has(actor.id)) {
         const resting = trafficChassisFootprint(0, spec);
         add(actor.id, park[0], park[1], resting.halfX, resting.halfY);
       }
@@ -2746,6 +2757,17 @@ export class MealWorkcell {
         }
       }
     }
+    if (parked && this.fallenS.size > 0 && this.traffic?.parkBlockedByDown(worker.id, parked)) {
+      const avoid: FloorPoint[] = [this.stations.sink.approach, this.stations.board.approach];
+      for (const [otherId, dock] of this.docks) {
+        if (otherId !== worker.id && b.assignments.has(otherId)) avoid.push(dock);
+      }
+      const bay = this.traffic.clearParkingBay(worker.id, avoid);
+      if (bay && Math.hypot(bay[0] - parked[0], bay[1] - parked[1]) > 0.25) {
+        this.waiting.set(worker.id, bay);
+        this.routes.delete(worker.id);
+      }
+    }
     const priorDock = this.docks.get(worker.id);
     const near = assignment && priorDock &&
       Math.hypot(worker.position[0] - priorDock[0], worker.position[1] - priorDock[1]) < 0.10;
@@ -3344,12 +3366,16 @@ export class MealWorkcell {
     const bay = this.yieldBays.get(worker.id);
     if (bay && (assignment || !traffic?.waitFor)) {
       this.yieldBays.delete(worker.id);
+      const nearBusySink = this.fallenS.size > 0 && !b.completed.has("board") &&
+        Math.hypot(worker.position[0] - this.stations.sink.approach[0], worker.position[1] - this.stations.sink.approach[1]) < 1.25;
       if (
-        !assignment && Math.hypot(worker.position[0] - bay[0], worker.position[1] - bay[1]) <
-          (worker.role === "cook" ? 0.12 : 0.26)
+        !assignment && !nearBusySink &&
+        Math.hypot(worker.position[0] - bay[0], worker.position[1] - bay[1]) <
+          (worker.role === "cook" ? 0.12 : 0.26) &&
+        this.traffic?.canPark(worker.id, worker.position) !== false
       ) {
-        // A completed yield becomes the idle worker's new parking position. Changing
-        // its requested goal during the step cancels the reservation under the carrier.
+        // A completed yield becomes the idle worker's new parking position only when
+        // it stands clear of firm/fallen obstacles and does not trap the active sink bay.
         this.waiting.set(worker.id, [...worker.position]);
         this.routes.delete(worker.id);
         return;

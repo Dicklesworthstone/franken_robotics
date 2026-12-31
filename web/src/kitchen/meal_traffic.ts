@@ -141,6 +141,8 @@ const DETOUR_FACTOR = 1.5;
 const DETOUR_EXTRA_M = 6;
 /** How far an escape or a queue point is searched for [m of walking]. */
 const ESCAPE_SEARCH_M = 9;
+/** Fallback escape radius when a fallen body closes the short exit around a prep table [m]. */
+const ESCAPE_FALLBACK_SEARCH_M = 16;
 /** A backstep out of contact walks at most this far [m]. */
 const BACKSTEP_M = STAFF_FACING_WALK_MAX_M - 0.1;
 /** A queue point is at most this far from the goal [m]. */
@@ -800,6 +802,41 @@ export class MealTraffic {
     return (this.tracks.get(id)?.marginS ?? 0) >= TRAFFIC_STALL_S;
   }
 
+  /** True when `at` stands clear of every firm/fallen obstacle so adopting it as a parking bay will not queue immediately. */
+  canPark(id: string, at: FloorPoint): boolean {
+    const t = this.tracks.get(id);
+    if (!t) return true;
+    return this.standable(t, at, this.routeZones(t).firm);
+  }
+
+  /** True when an idle worker's parking bay is blocked by or trapped behind a fallen (`down`) obstacle. */
+  parkBlockedByDown(id: string, parked: FloorPoint): boolean {
+    const t = this.tracks.get(id);
+    if (!t) return false;
+    const down: Zone[] = [];
+    for (const o of this.tracks.values()) {
+      if (o !== t && o.agent.activity === "down" && o.agent.footprint.length) down.push(...this.bodyZones(o));
+    }
+    if (!down.length) return false;
+    if (!this.standable(t, parked, down)) return true;
+    const plan = t.plan;
+    if (!plan) return false;
+    if (plan.state === "queue" && plan.waitFor && this.tracks.get(plan.waitFor)?.agent.activity === "down") return true;
+    if (plan.state === "hold" && t.noRoute) return true;
+    return false;
+  }
+
+  /** Find an open, turn-clear parking bay away from fallen bodies and active station approaches. */
+  clearParkingBay(id: string, avoidPoints: readonly FloorPoint[] = []): FloorPoint | null {
+    const t = this.tracks.get(id);
+    if (!t) return null;
+    const hard = this.zonesFor(t).concat(this.yieldZones());
+    const r = turnRadius(t.agent);
+    const avoid = avoidPoints.map((p, k) => zone(`station-${k}`, r + 0.5, undefined, [p]));
+    const route = this.escape(t, avoid, hard) ?? (avoid.length > 1 ? this.escape(t, avoid.slice(0, 1), hard) : null);
+    return route?.length ? route[route.length - 1]! : null;
+  }
+
   /** Per-agent state, for receipts. */
   snapshot() {
     return {
@@ -999,6 +1036,7 @@ export class MealTraffic {
         const facing = back ? this.holdStepFacing(t, back.route, away) : undefined;
         if (back && (into || facing !== undefined)) {
           this.setPlan(t, "yield", back.route, other.agent.id, `step back from ${other.agent.id}`, facing, back.braceArm);
+          return;
         } else if (fitted && !back && !isProtected(other.agent) && (otherPinned || !this.moving(other))) {
           const otherAway = otherBlocked?.away?.[t.agent.id] ?? ([-away[0], -away[1]] as FloorPoint);
           const otherBack = this.stepBack(other, t, otherAway, true);
@@ -1007,8 +1045,18 @@ export class MealTraffic {
             handled.add(other.agent.id);
             this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`);
             this.setPlan(other, "make-way", otherBack, t.agent.id, `separate from ${t.agent.id}`, otherFacing);
+            return;
           }
         }
+      }
+      if (pinned && away && t.agent.kind === "person" && (t.agent.carrying_kg ?? 0) > 0 &&
+          other.agent.kind === "robot" && !(other.agent.carrying_kg ?? 0) && !isProtected(other.agent) &&
+          (!this.moving(other) || otherPinned) && !handled.has(other.agent.id) &&
+          this.separateWaitingPeer(t, other, away)) {
+        // A loaded cook pinned thigh-to-thigh against a stationary unladen robot cannot swing her tray
+        // into the sink behind her; hold her stance while the empty robot steps off the measured contact.
+        handled.add(other.agent.id);
+        this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`, t.agent.yaw);
       }
       return;
     }
@@ -1150,7 +1198,7 @@ export class MealTraffic {
             this.separateWaitingPeer(t, other, away)) {
           handled.add(other.agent.id);
           this.setPlan(t, "hold", [t.agent.position], other.agent.id, `${other.agent.id} stepping clear`,
-            t.agent.kind === "robot" ? t.agent.yaw : undefined);
+            t.agent.kind === "robot" || (t.agent.carrying_kg ?? 0) > 0 ? t.agent.yaw : undefined);
           return;
         }
       }
@@ -1252,12 +1300,14 @@ export class MealTraffic {
       const holdingForUs = by.plan?.state === "hold" && by.plan.waitFor === t.agent.id;
       const queuedForUs = by.plan?.state === "queue" && by.plan.waitFor === t.agent.id;
       const parkedRobot = t.agent.kind === "person" && by.agent.kind === "robot" && by.agent.activity === "idle";
+      const waitingRobot = t.agent.kind === "person" && by.agent.kind === "robot" && !this.moving(by) &&
+        !(by.agent.carrying_kg ?? 0) && (by.plan?.state === "queue" || by.plan?.state === "hold");
       const parkedPerson = t.agent.kind === "robot" && by.agent.kind === "person" && !this.moving(by) &&
         (by.agent.activity === "idle" || queuedForUs);
-      if (away && this.givingWayTo(t, by) && (holdingForUs || parkedRobot || parkedPerson) &&
+      if (away && this.givingWayTo(t, by) && (holdingForUs || parkedRobot || waitingRobot || parkedPerson) &&
           !isProtected(by.agent) && !handled.has(by.agent.id) && this.separateWaitingPeer(t, by, away)) {
         this.setPlan(t, "hold", [t.agent.position], by.agent.id, `${by.agent.id} stepping clear`,
-          t.agent.kind === "robot" ? t.agent.yaw : undefined);
+          t.agent.kind === "robot" || (t.agent.carrying_kg ?? 0) > 0 ? t.agent.yaw : undefined);
         handled.add(t.agent.id);
         handled.add(by.agent.id);
         return;
@@ -1465,7 +1515,7 @@ export class MealTraffic {
         ? (checkRetreat
           ? [0, Math.PI / 12, -Math.PI / 12, Math.PI / 6, -Math.PI / 6, Math.PI / 4, -Math.PI / 4,
              Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12]
-          : [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3])
+          : [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3, 5 * Math.PI / 12, -5 * Math.PI / 12])
         : [0];
       const wideAngles = checkRetreat
         ? [Math.PI / 2, -Math.PI / 2, 7 * Math.PI / 12, -7 * Math.PI / 12, 2 * Math.PI / 3, -2 * Math.PI / 3,
@@ -1713,7 +1763,21 @@ export class MealTraffic {
       t.noRoute = true;
       return true;
     }
-    this.setPlan(t, "go", found.route, null, reason);
+    const downZones = firm.filter(z => this.tracks.get(z.owner)?.agent.activity === "down");
+    let avoidsDown = false;
+    if (downZones.length && found.route.length > 1) {
+      const bare = this.walk.route(t.agent.position, t.goal);
+      if (bare.length) {
+        const r = halfWidth(t.agent);
+        for (const {p} of samples([t.agent.position, ...bare], this.cell, Infinity)) {
+          if (minClearance(p, downZones, r) < 0) {
+            avoidsDown = true;
+            break;
+          }
+        }
+      }
+    }
+    this.setPlan(t, avoidsDown ? "detour" : "go", found.route, null, reason);
     if (onGoal) {
       // Someone idle or waiting stands where `t` will: they make way, clear of `t`'s route and its stand.
       const stand = zone(t.agent.id, TRAFFIC_MARGIN_M, convexHull(this.movedFootprint(t, t.goal)));
@@ -1925,7 +1989,12 @@ export class MealTraffic {
       return [t.agent.position];
     }
     // Plain walking distance: the way out runs through the zones being left.
-    const found = this.dijkstra(t.agent.position, hard, [], r, ok, () => 0, ESCAPE_SEARCH_M);
+    let found = this.dijkstra(t.agent.position, hard, [], r, ok, () => 0, ESCAPE_SEARCH_M);
+    if ((!found || found.found < 0) && !near && (avoid.length > 0 || rootAvoid.length > 0)) {
+      // When a fallen body closes the short aisle, a long-chassis robot's nearest
+      // turn-clear bay can lie just past ESCAPE_SEARCH_M around the prep tables.
+      found = this.dijkstra(t.agent.position, hard, [], r, ok, () => 0, ESCAPE_FALLBACK_SEARCH_M);
+    }
     if (!found || found.found < 0) return null;
     return this.pull(t.agent.position, found.pathTo(found.found).map(i => this.center(i)), hard, [], r);
   }

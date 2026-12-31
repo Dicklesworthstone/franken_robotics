@@ -571,3 +571,56 @@ test("the cook waits beside a robot that lies where she has to stand, and the pa
   expect([...batch.blockedBy]).toEqual([["chef-prep", "optimus-01"]]);
   cell.dispose();
 }, 120000);
+
+test.each([
+  ["yielding near the sink", [2.55, 17.75, 0] as const, 0, [6.95, 1.55] as const, [[2.90, 16.65], [4.10, 16.65], [4.10, 18.70], [2.90, 18.70]] as const],
+  ["parked behind fallen Optimus", [2.65, 18.10, 0] as const, -Math.PI / 2, [3.46, 16.89] as const, [[3.10, 16.65], [3.85, 16.65], [3.85, 18.25], [3.10, 18.25]] as const],
+  ["standing right behind the cook", [2.15, 17.45, 0] as const, 0, [3.46, 16.89] as const, [[2.90, 16.65], [4.10, 16.65], [4.10, 18.70], [2.90, 18.70]] as const],
+])("the arm-dog clears the sink aisle and the cook delivers the washed tray although Optimus lies at (3.46, 16.89) (%s)", async (_label, dogStart, dogYaw, dogWait, optimusPoly) => {
+  const { cell, controller, measured } = await workcell(false);
+  controller.useWorldPhysics(null);
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+  const batch = new KitchenMealService(stations, measured, "prep-relief-supply", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  try {
+    for (const done of ["board-setup", "produce", "wash", "base", "water", "beans", "dry"] as const) batch.completed.add(done);
+    batch.lots.produce.at = "sink";
+    batch.lots.produce.holder = null;
+    const optimus = controller.robots.find(r => r.archetype_id === "optimus")!;
+    const dog = controller.robots.find(r => r.archetype_id === "quad-arm")!;
+    batch.down.add(optimus.id);
+    cell["fallenS"].set(optimus.id, 60);
+    optimus.pose.t = [3.46, 16.89, 0];
+    const poly: FloorPoint[] = optimusPoly.map(([x, y]) => [x, y]);
+    const origLying = cell["lyingFootprint"].bind(cell);
+    cell["lyingFootprint"] = (id: string) => id === optimus.id ? poly : origLying(id);
+    dog.pose.t = [...dogStart];
+    dog.yaw_rad = dogYaw;
+    dog.pose.q = [0, 0, Math.sin(dogYaw / 2), Math.cos(dogYaw / 2)];
+    cell["waiting"].set(dog.id, [dogWait[0], dogWait[1]]);
+    const at = { x: 2.10, y: 18.28, yaw: Math.PI / 2 }, line = { x: 13.82, y: 9.757, yaw: 1.55 };
+    cell["crew"]["members"].clear();
+    cell["crew"].dispatch({ staff_id: "chef-prep", seq: 1, preset: "p50", at, goal: at, activity: "walk" });
+    cell["crew"].dispatch({ staff_id: "chef-line", seq: 1, preset: "p95", at: line, goal: line, activity: "walk" });
+    cell["people"] = cell["crew"].frames();
+    batch.assignments.set("chef-prep", { id: "board", worker: "chef-prep", phase: "collect", progress: 0, station: "sink" });
+    const xMin = Math.min(...poly.map(p => p[0])), xMax = Math.max(...poly.map(p => p[0]));
+    const yMin = Math.min(...poly.map(p => p[1])), yMax = Math.max(...poly.map(p => p[1]));
+    const insideLying = (x: number, y: number) => x > xMin && x < xMax && y > yMin && y < yMax;
+    let packet = controller.snapshot(), crossedLying = 0;
+    for (let i = 0; i < 30 * 90 && !batch.completed.has("board"); i++) {
+      optimus.pose.t = [3.46, 16.89, 0];
+      cell.beforeStep(1 / 30, packet);
+      packet = controller.step(1 / 30, idle);
+      cell.afterStep(packet);
+      const cook = cell["people"].find(p => p.staff_id === "chef-prep")!;
+      if (insideLying(dog.pose.t[0], dog.pose.t[1]) || insideLying(cook.root.x, cook.root.y)) crossedLying++;
+    }
+    expect(batch.completed.has("board")).toBe(true);
+    expect(batch.lots.produce).toMatchObject({ at: "board", holder: null, kg: rawKg });
+    expect(crossedLying).toBe(0);
+    expect(cell["traffic"]!["tracks"].get(optimus.id)!.agent.activity).toBe("down");
+  } finally {
+    cell.dispose();
+  }
+}, 180000);

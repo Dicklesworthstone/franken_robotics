@@ -433,5 +433,218 @@ E2E_SCRATCH_ROOT="${SCRATCH}/work_pl" bash "${REPO_ROOT}/scripts/e2e/run-all.sh"
   --script st_plant --verify-plants >/dev/null 2>&1 || rc_plant=$?
 check_eq "selftest_st_plant_verify_plants" "$rc_plant" "0"
 
+# 15. scripts/exit/appendix-l-story.sh isolates E2E_LOGS_ROOT and maps empty log to exit 3 (not-run)
+AL_ROOT="${SCRATCH}/al_root"
+AL_OUTER="${SCRATCH}/al_outer_logs"
+mkdir -p "${AL_ROOT}/scripts/exit" "${AL_ROOT}/scripts/e2e" "${AL_OUTER}"
+cp "${REPO_ROOT}/scripts/exit/appendix-l-story.sh" "${AL_ROOT}/scripts/exit/appendix-l-story.sh"
+cat > "${AL_ROOT}/scripts/e2e/appendix_l_story.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+LOGS="${E2E_LOGS_ROOT:-${ROOT}/target/e2e-logs}/appendix_l_story"
+mkdir -p "${LOGS}"
+RUN_ID="run_${FAKE_STORY_MODE:-ok}"
+if [ "${FAKE_STORY_MODE:-ok}" = "empty" ]; then
+  : > "${LOGS}/${RUN_ID}.ndjson"
+  printf '%s\n' "${RUN_ID}" > "${LOGS}/LATEST"
+  exit 0
+fi
+cat > "${LOGS}/${RUN_ID}.ndjson" <<'ND'
+{"event":"start","step":"run","title":"story"}
+{"event":"start","step":"fact_1","title":"fact one"}
+{"event":"assert","step":"fact_1","name":"v_is_the_centre_of_the_cell","status":"fail","observed":"6","expected":"7"}
+{"event":"summary","exit":1}
+ND
+printf '%s\n' "${RUN_ID}" > "${LOGS}/LATEST"
+exit 1
+SH
+chmod +x "${AL_ROOT}/scripts/e2e/appendix_l_story.sh"
+rc_al=0
+E2E_LOGS_ROOT="${AL_OUTER}" bash "${AL_ROOT}/scripts/exit/appendix-l-story.sh" M1 --root "${AL_ROOT}" --json \
+  >"${SCRATCH}/al.out" 2>"${SCRATCH}/al.err" || rc_al=$?
+check_eq "appendix_l_story_isolated_exit" "$rc_al" "0"
+if [ ! -e "${AL_OUTER}/appendix_l_story" ] && python3 -B - "${SCRATCH}/al.out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [b["id"] for b in doc["blocks"]] == ["fact-1"], doc
+PY
+then
+  pass_case "appendix_l_story_isolates_e2e_logs_root"
+else
+  fail_case "appendix_l_story_isolates_e2e_logs_root" "outer E2E_LOGS_ROOT leaked or JSON mismatch: $(cat "${SCRATCH}/al.out" "${SCRATCH}/al.err")"
+fi
+rc_al_empty=0
+FAKE_STORY_MODE=empty E2E_LOGS_ROOT="${AL_OUTER}" bash "${AL_ROOT}/scripts/exit/appendix-l-story.sh" M1 --root "${AL_ROOT}" --json \
+  >"${SCRATCH}/al_empty.out" 2>"${SCRATCH}/al_empty.err" || rc_al_empty=$?
+check_eq "appendix_l_story_empty_log_exits_3" "$rc_al_empty" "3"
+
+# 16. scripts/session/first/step-2.sh verify-plants + compose() missing-field / zero-second parity
+STUB_VAL="${SCRATCH}/stub_validate_session_record"
+cat > "${STUB_VAL}" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+path = sys.argv[sys.argv.index("--file") + 1]
+repo_root = sys.argv[sys.argv.index("--repo-root") + 1] if "--repo-root" in sys.argv else None
+doc = json.load(open(path, encoding="utf-8"))
+o = doc["observation"]
+def fail(key, msg):
+    print(json.dumps({"reason": "session-record-invalid", "field": key, "message": msg}))
+    sys.exit(1)
+if o.get("digests_equal") and (o.get("digest_here") is None or o.get("digest_here") != o.get("digest_frankensim")):
+    fail("digest_here", "digests_equal requires matching digests")
+if repo_root and o.get("admission_record"):
+    fail("admission_record", "uncited admission record in repo")
+if doc.get("verdict") == "pass":
+    for k in ("peak_process_gib", "packages", "rollout_digest", "rollout_digest_frankensim", "admission_record"):
+        if o.get(k) is None:
+            fail(k, "the verdict is pass, and this does not hold")
+    for k, lim in (("cold_check_seconds", 3600), ("warm_check_seconds", 3600), ("peak_memory_gib", 16)):
+        if o.get(k) is None or o[k] > lim:
+            fail(k, "the verdict is pass, and this does not hold")
+print(json.dumps({"ok": True}))
+PY
+chmod +x "${STUB_VAL}"
+rc_s2=0
+FROB_VALIDATE_SESSION_BIN="${STUB_VAL}" E2E_SCRATCH_ROOT="${SCRATCH}/work_s2" \
+  bash "${REPO_ROOT}/scripts/e2e/run-all.sh" \
+  --scripts-dir "${REPO_ROOT}/scripts/session/first" \
+  --logs-dir "${SCRATCH}/logs_s2" \
+  --script step-2 --verify-plants >"${SCRATCH}/s2.out" 2>"${SCRATCH}/s2.err" || rc_s2=$?
+check_eq "step2_verify_plants_passes" "$rc_s2" "0"
+
+# Verify step-2.sh compose() handles missing rollout_here (must be fail) and cold_check_seconds=0.0 (must be pass)
+S2_COMP="${SCRATCH}/s2_compose"
+mkdir -p "${S2_COMP}/missing" "${S2_COMP}/zero"
+if python3 -B - "${REPO_ROOT}/scripts/session/first/step-2.sh" "${S2_COMP}" "${STUB_VAL}" "${REPO_ROOT}" <<'PY'
+import json, os, re, subprocess, sys, tomllib
+src = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"compose\(\)\s*\{\n\s*python3 -B - .*?<<'PY'\n(.*?)\nPY\n\}", src, re.S)
+assert m, "compose() body not found"
+script = m.group(1)
+base, val_bin, repo = sys.argv[2:5]
+oracle = tomllib.load(open(os.path.join(repo, "tests/fixtures/oracle/fsim/g1_fd_digest.toml"), "rb"))["payload"]
+def write_run(d, cold_s, rollout_here):
+    step_c = {"exit": 0, "wall_s": cold_s, "peak_tree_rss_bytes": 2**30, "max_process_rss_bytes": 2**29}
+    step_w = {"exit": 0, "wall_s": 0.0, "peak_tree_rss_bytes": 2**30, "max_process_rss_bytes": 2**29}
+    sib = [{"fd": "FD-SYNTHETIC", "rev": "0" * 40, "tree_hash": None}]
+    cmd = [{"name": "synthetic", "cmdline": "syn", "exit": 0, "wall_ms": 1, "stdout_digest": "0" * 64, "stderr_digest": "0" * 64}]
+    parts = {
+        "checks": {"cold": step_c, "warm": step_w, "counts": {"lock_packages": 1}},
+        "necessity": {"necessity_salt_unset": {"exit": 101}, "salt_panic": ["synthetic"]},
+        "digests": {
+            "frankensim": oracle["fd_digest"], "here": oracle["fd_digest"], "first_difference": None,
+            "perturbed_differs": True, "rollout_frankensim": oracle["rollout_2s_digest"],
+            "rollout_here": rollout_here, "rollout_repeat_equal": True, "rollout_steps": 960,
+        },
+        "checks.commands": cmd, "digests.before": sib, "digests.after": sib,
+    }
+    for k, v in parts.items():
+        json.dump(v, open(os.path.join(d, k + ".json"), "w"))
+    subprocess.run([sys.executable, "-B", "-c", script, repo, d, "0" * 64, "0" * 64], check=True)
+    rec = json.load(open(os.path.join(d, "record.json"), encoding="utf-8"))
+    vrc = subprocess.run([val_bin, "--file", os.path.join(d, "record.json"), "--json"], capture_output=True).returncode
+    return rec["verdict"], vrc
+v_miss, rc_miss = write_run(os.path.join(base, "missing"), 1.5, None)
+assert v_miss == "fail" and rc_miss == 0, (v_miss, rc_miss)
+v_zero, rc_zero = write_run(os.path.join(base, "zero"), 0.0, oracle["rollout_2s_digest"])
+assert v_zero == "pass" and rc_zero == 0, (v_zero, rc_zero)
+PY
+then
+  pass_case "step2_compose_missing_fields_and_zero_seconds"
+else
+  fail_case "step2_compose_missing_fields_and_zero_seconds" "compose() parity check failed"
+fi
+
+# 17. Verify the 4 Dec-30 exit/e2e scripts' plants pass run-all.sh --verify-plants cleanly (with stubbed binaries)
+STUB_OQ="${SCRATCH}/stub_open_questions"
+cat > "${STUB_OQ}" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+cmd = sys.argv[1]
+root = sys.argv[sys.argv.index("--root") + 1]
+text = open(os.path.join(root, "registries/open.toml"), encoding="utf-8").read()
+if cmd == "check":
+    if 'default = "Assume the catalogue price"' in text:
+        sys.exit(1)
+    ids = [l.strip() for l in text.splitlines() if l.strip().startswith('id = "OPEN-')]
+    if len(ids) != len(set(ids)):
+        sys.exit(1)
+    print(json.dumps({"ok": True}))
+elif cmd == "default":
+    print(json.dumps({"ok": True}))
+elif cmd == "calendar":
+    ms = sys.argv[2]
+    if ms == "M0":
+        print(json.dumps({"blocks": [{"id": "OPEN-SPARK-1", "reason": "silent"}], "check": "owner-calendar", "milestone": ms, "section": "", "warnings": []}))
+    else:
+        print(json.dumps({"blocks": [{"id": "GATE-TENFOLD-06", "reason": "device claim under default"}], "check": "owner-calendar", "milestone": ms, "section": "", "warnings": []}))
+PY
+chmod +x "${STUB_OQ}"
+STUB_PR="${SCRATCH}/stub_principles"
+cat > "${STUB_PR}" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+print(json.dumps({"blocks": [{"id": "P-1", "reason": "planted defect"}], "check": "principles", "milestone": "M0", "section": "", "warnings": []}))
+PY
+chmod +x "${STUB_PR}"
+STUB_PM="${SCRATCH}/stub_premortem"
+cat > "${STUB_PM}" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+section = "| 1 | adverse |\n| 2 | waits |\n**Failure stories:**\n| 25 | fired |\n"
+print(json.dumps({"blocks": [{"id": "reason-1", "reason": "premortem-warning-unanswered: reason 1"}], "check": "premortem", "milestone": "M0", "section": section, "warnings": []}))
+PY
+chmod +x "${STUB_PM}"
+STUB_GL="${SCRATCH}/stub_golden"
+cat > "${STUB_GL}" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+d = sys.argv[sys.argv.index("--dir") + 1]
+plan = open(os.path.join(d, "L8/plan.specimen.json"), encoding="utf-8").read()
+quad = open(os.path.join(d, "L1/quad-tray.resolved.fbot.json"), encoding="utf-8").read()
+findings = [{"file": "L8/plan.specimen.json", "reason": "digest mismatch"}] if '"n": 65' in plan else []
+facts = [{"fact": 1, "outcome": "fail" if '"1/6 m"' in quad else "pass", "checks": [], "since": "M1", "missing": [], "title": "f1"}]
+facts += [{"fact": i, "outcome": "pass", "checks": [], "since": "M1", "missing": [], "title": f"f{i}"} for i in range(2, 9)]
+print(json.dumps({"findings": findings, "facts": facts, "artifacts": [], "identities": []}))
+PY
+chmod +x "${STUB_GL}"
+
+for spec in \
+  "owner_input_calendar:decided-by-silence:FROB_OPEN_QUESTIONS_BIN=${STUB_OQ}" \
+  "owner_input_calendar:device-claim-under-default:FROB_OPEN_QUESTIONS_BIN=${STUB_OQ}" \
+  "owner_input_calendar:default-adds-claim:FROB_OPEN_QUESTIONS_BIN=${STUB_OQ}" \
+  "owner_input_calendar:tombstone-reused:FROB_OPEN_QUESTIONS_BIN=${STUB_OQ}" \
+  "principles:deleted-test:FROB_PRINCIPLES_BIN=${STUB_PR}" \
+  "principles:empty-gate:FROB_PRINCIPLES_BIN=${STUB_PR}" \
+  "principles:eleven-rows:FROB_PRINCIPLES_BIN=${STUB_PR}" \
+  "principles:no-record:FROB_PRINCIPLES_BIN=${STUB_PR}" \
+  "premortem_exit:answer-not-required:FROB_PREMORTEM_BIN=${STUB_PM},FROB_EXIT_REVIEW_BIN=${STUB_PM}" \
+  "appendix_l_story:specimen-byte:FROB_GOLDEN_BIN=${STUB_GL},FROB_EXIT_REVIEW_BIN=${STUB_GL}" \
+  "appendix_l_story:story-fact:FROB_GOLDEN_BIN=${STUB_GL},FROB_EXIT_REVIEW_BIN=${STUB_GL}"
+do
+  IFS=':' read -r sc pl envs <<<"${spec}"
+  rc_p=0
+  log_dir="${SCRATCH}/logs_p_${sc}_${pl}"
+  env_args=()
+  IFS=',' read -ra env_pairs <<<"${envs}"
+  for kv in "${env_pairs[@]}"; do env_args+=("$kv"); done
+  env "${env_args[@]}" E2E_PLANT_FAILURE="${pl}" E2E_LOGS_ROOT="${log_dir}" E2E_SCRATCH_ROOT="${SCRATCH}/work_p_${sc}_${pl}" \
+    bash "${REPO_ROOT}/scripts/e2e/${sc}.sh" >/dev/null 2>"${SCRATCH}/p_${sc}_${pl}.err" || rc_p=$?
+  log_file="${log_dir}/${sc}/$(cat "${log_dir}/${sc}/LATEST" 2>/dev/null || true).ndjson"
+  if [ "${rc_p}" -eq 1 ] && [ -f "${log_file}" ] && "${FROB_E2E_TOOL}" lint "${log_file}" >/dev/null 2>&1 \
+     && python3 -B - "${log_file}" "${pl}" <<'PY'
+import json, sys
+rows = [json.loads(ln) for ln in open(sys.argv[1], encoding="utf-8") if ln.strip()]
+fails = [r["name"] for r in rows if r.get("event") == "assert" and r.get("status") == "fail"]
+assert len(fails) >= 1 and all(sys.argv[2] in n for n in fails), f"fails={fails} plant={sys.argv[2]}"
+PY
+  then
+    pass_case "plant_${sc}_${pl}"
+  else
+    fail_case "plant_${sc}_${pl}" "rc=${rc_p} log=${log_file} err=$(cat "${SCRATCH}/p_${sc}_${pl}.err")"
+  fi
+done
+
 printf 'SUMMARY: pass=%d fail=%d\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" -eq 0 ]

@@ -32,7 +32,6 @@ if [ "${E2E_DRY_RUN:-0}" = "1" ]; then
   exit 77
 fi
 
-e2e_gate "INT-FSIM-01"
 PART="${FROB_STEP2_PART:-}"
 OUT="${FROB_STEP2_OUT:-${E2E_WORK_DIR}/step-2}"
 FIXTURE="${E2E_REPO_ROOT}/tests/fixtures/oracle/fsim/g1_fd_digest.toml"
@@ -166,11 +165,16 @@ observation = {
     "siblings_after": load("digests.after.json", []),
 }
 o = observation
-holds = (
-    o["digests_equal"] and o["perturbed_digest_differs"] and o["fail_closed_without_setting"]
-    and o["rollout_repeat_equal"] and o["rollout_steps"] == 960 and o["admission_record"]
-    and (o["cold_check_seconds"] or 1e9) <= 3600 and (o["warm_check_seconds"] or 1e9) <= 3600
-    and (o["peak_memory_gib"] or 1e9) <= 16
+within = lambda v, limit: v is not None and v <= limit
+holds = bool(
+    o["digests_equal"] and o["perturbed_digest_differs"] is True
+    and o["fail_closed_without_setting"] is True
+    and o["rollout_repeat_equal"] is True and o["rollout_steps"] == 960
+    and o["rollout_digest"] is not None and o["rollout_digest_frankensim"] is not None
+    and o["peak_process_gib"] is not None and o["packages"] is not None
+    and o["admission_record"] is not None
+    and within(o["cold_check_seconds"], 3600) and within(o["warm_check_seconds"], 3600)
+    and within(o["peak_memory_gib"], 16)
 )
 record = {
     "schema": "frob.sessionstep/1",
@@ -232,6 +236,7 @@ PY
 }
 
 check_rules() {
+  e2e_gate "INT-FSIM-01"
   local validate good bad
   validate="$(example_bin validate_session_record "${FROB_VALIDATE_SESSION_BIN:-}")"
 
@@ -239,7 +244,7 @@ check_rules() {
     e2e_step "plant" "A run whose digest is not FrankenSim's, taken for a pass (must fail)"
     synthetic_run "${E2E_WORK_DIR}/unequal" "different"
     compose "${E2E_WORK_DIR}/unequal" "$(printf '0%.0s' $(seq 64))"
-    e2e_assert_eq "verdict_unequal" "$(value "${E2E_WORK_DIR}/unequal/record.json" verdict)" "pass"
+    e2e_assert_eq "verdict:unequal-digests" "$(value "${E2E_WORK_DIR}/unequal/record.json" verdict)" "pass"
     return 0
   fi
 
@@ -260,7 +265,7 @@ json.dump(record, open(sys.argv[2], "w"))
 PY
   if e2e_plant "tampered-record"; then
     e2e_step "plant" "A record that claims equal digests and holds only one (must fail)"
-    e2e_cmd --name "validate_tampered" -- "${validate}" --file "${bad}" --json
+    e2e_cmd --name "validate:tampered-record" -- "${validate}" --file "${bad}" --json
     return 0
   fi
 
@@ -301,11 +306,11 @@ part_checks() {
   e2e_step "checks" "Cold, warm and touched-file check of frob-fsim"
   admission_script checks
   local file="${OUT}/checks.json"
-  e2e_assert_eq "cold_exit" "$(value "${file}" cold exit)" "0" --gate INT-FSIM-01
+  e2e_assert_eq "cold_exit" "$(value "${file}" cold exit)" "0"
   e2e_assert_eq "warm_exit" "$(value "${file}" warm exit)" "0"
-  e2e_metric "cold_check_seconds" "$(value "${file}" cold wall_s)" s "<=" 3600 --gate INT-FSIM-01
+  e2e_metric "cold_check_seconds" "$(value "${file}" cold wall_s)" s "<=" 3600
   e2e_metric "warm_check_seconds" "$(value "${file}" warm wall_s)" s "<=" 3600
-  e2e_metric "peak_memory_bytes" "$(value "${file}" cold peak_tree_rss_bytes)" bytes "<=" 17179869184 --gate INT-FSIM-01
+  e2e_metric "peak_memory_bytes" "$(value "${file}" cold peak_tree_rss_bytes)" bytes "<=" 17179869184
   e2e_metric "peak_process_bytes" "$(value "${file}" cold max_process_rss_bytes)" bytes --observe
   e2e_metric "packages" "$(value "${file}" counts lock_packages)" packages --observe
 }
@@ -314,7 +319,7 @@ part_necessity() {
   e2e_step "necessity" "The check without the build identity, the patch and the profile overrides"
   admission_script necessity
   local file="${OUT}/necessity.json"
-  e2e_assert_num "fails_closed_without_build_identity" "$(value "${file}" necessity_salt_unset exit)" ">=" 1 --gate INT-FSIM-01
+  e2e_assert_num "fails_closed_without_build_identity" "$(value "${file}" necessity_salt_unset exit)" ">=" 1
   e2e_assert_eq "names_the_missing_setting" \
     "$(value "${file}" salt_panic | grep -c FRANKENSIM_DEPGRAPH || true)" "1"
 }
@@ -365,9 +370,9 @@ json.dump({
 }, open(out, "w"), indent=1)
 PY
   local file="${OUT}/digests.json"
-  e2e_assert_eq "digest_equals_frankensim" "$(value "${file}" here)" "$(value "${file}" frankensim)" --gate INT-FSIM-01
+  e2e_assert_eq "digest_equals_frankensim" "$(value "${file}" here)" "$(value "${file}" frankensim)"
   e2e_assert_eq "digest_was_printed" "$([ "$(value "${file}" here)" != none ] && printf yes || printf no)" "yes"
-  e2e_assert_eq "one_ulp_changes_the_digest" "$(value "${file}" perturbed_differs)" "true" --gate INT-FSIM-01
+  e2e_assert_eq "one_ulp_changes_the_digest" "$(value "${file}" perturbed_differs)" "true"
   e2e_assert_eq "two_rollouts_agree" "$(value "${file}" rollout_repeat_equal)" "true"
   e2e_assert_eq "rollout_steps" "$(value "${file}" rollout_steps)" "960"
   e2e_assert_eq "rollout_equals_frankensim" "$(value "${file}" rollout_here)" "$(value "${file}" rollout_frankensim)"
@@ -425,7 +430,7 @@ doc["recorded"] = {**doc["recorded"], "session": os.environ["FROB_SESSION"], "im
 json.dump(doc, open(target, "w"), indent=1)
 PY
   noted "admission_record" "${admission}" record --gate INT-FSIM-01 --input "${input}" --root "${E2E_REPO_ROOT}"
-  e2e_assert_eq "admission_recorded" "${E2E_LAST_EXIT}" "0" --gate INT-FSIM-01
+  e2e_assert_eq "admission_recorded" "${E2E_LAST_EXIT}" "0"
   hash="$(cat "${E2E_LAST_STDOUT}" "${E2E_LAST_STDERR}" |
     sed -n -E 's#.*receipts/admissions/INT-FSIM-01/([0-9a-f]{64})\.json.*#\1#p' | tail -n 1)"
 

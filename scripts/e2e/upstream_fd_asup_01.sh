@@ -181,10 +181,21 @@ fi
 e2e_cmd --name consumers --expect-exit 0,101 -- "$fixture" --ignored --exact consumers_agree_on_one_asupersync --test-threads 1
 cd "$E2E_REPO_ROOT" || exit 2
 if [ "$phase" = pre ]; then
+  if e2e_plant consumer-pin-swapped; then
+    e2e_assert_eq "fixture_exit:consumer-pin-swapped" "$E2E_LAST_EXIT" 101
+    e2e_cmd --name recorded_disagreement --expect-exit 0,1 -- grep -F "FD-ASUP-01 $observed" "$E2E_LAST_STDOUT"
+    e2e_assert_eq "recorded_disagreement:consumer-pin-swapped" "$E2E_LAST_EXIT" 0
+    exit 0
+  fi
   e2e_assert_eq fixture_exit "$E2E_LAST_EXIT" 101
   e2e_cmd --name recorded_disagreement --expect-exit 0,1 -- grep -F "FD-ASUP-01 $observed" "$E2E_LAST_STDOUT"
   e2e_assert_eq recorded_disagreement "$E2E_LAST_EXIT" 0
 else
+  if e2e_plant consumer-pin-swapped; then
+    e2e_assert_eq "fixture_exit:consumer-pin-swapped" "$E2E_LAST_EXIT" 0
+    e2e_assert_eq "fixture_ran:consumer-pin-swapped" "$(passed "$E2E_LAST_STDOUT")" 1
+    exit 0
+  fi
   e2e_assert_eq fixture_exit "$E2E_LAST_EXIT" 0
   e2e_assert_eq fixture_ran "$(passed "$E2E_LAST_STDOUT")" 1
 fi
@@ -203,5 +214,5 @@ named executor_feature 1 "$suite" --exact denies_ftui_executor_feature
 
 if [ "$phase" = post ]; then
   e2e_step siblings "Run NFp4-01's own script again"
-  checked siblings bash scripts/e2e/upstream_fd_asup_01_siblings.sh
+  checked siblings env -u E2E_PLANT_FAILURE bash scripts/e2e/upstream_fd_asup_01_siblings.sh
 fi

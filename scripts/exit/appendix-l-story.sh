@@ -41,7 +41,8 @@ done
 LOGS="${ROOT}/target/e2e-logs/appendix_l_story"
 BEFORE="$(cat "${LOGS}/LATEST" 2>/dev/null || true)"
 RC=0
-FROB_STORY_EXIT="${MILESTONE}" bash "${ROOT}/scripts/e2e/appendix_l_story.sh" >&2 || RC=$?
+E2E_LOGS_ROOT="${ROOT}/target/e2e-logs" E2E_SCRATCH_ROOT="${ROOT}/target/e2e-scratch" \
+  FROB_STORY_EXIT="${MILESTONE}" bash "${ROOT}/scripts/e2e/appendix_l_story.sh" >&2 || RC=$?
 LATEST="$(cat "${LOGS}/LATEST" 2>/dev/null || true)"
 if [ -z "${LATEST}" ] || [ "${LATEST}" = "${BEFORE}" ] || { [ "${RC}" -ne 0 ] && [ "${RC}" -ne 1 ]; }; then
   printf 'appendix-l-story: the story did not run to its end (exit %s); reporting not-run\n' "${RC}" >&2
@@ -53,8 +54,8 @@ import json
 import sys
 
 path, milestone, as_json = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
-events = [json.loads(line) for line in open(path, encoding="utf-8")]
-if events[-1]["event"] != "summary":
+events = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+if not events or events[-1].get("event") != "summary":
     sys.stderr.write("appendix-l-story: %s has no summary; reporting not-run\n" % path)
     sys.exit(3)
 

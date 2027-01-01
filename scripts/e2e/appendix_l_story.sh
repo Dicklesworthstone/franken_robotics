@@ -116,7 +116,13 @@ story_tool_step() {
   fi
   story_check "test_tree" "${tree}"
   e2e_assert_eq "specimen-byte" "$(story_report "${E2E_WORK_DIR}/test_tree.json" findings)" "none"
+  if e2e_plant "specimen-byte"; then
+    exit 0
+  fi
   e2e_assert_eq "story-fact" "$(story_report "${E2E_WORK_DIR}/test_tree.json" failed)" "none"
+  if e2e_plant "story-fact"; then
+    exit 0
+  fi
   e2e_assert_eq "facts_evaluated" "$(story_report "${E2E_WORK_DIR}/test_tree.json" passed)" "8"
 }
 
@@ -145,7 +151,7 @@ story_artifact() {
   e2e_cmd --name "${artifact}_script" --expect-exit 0,1,2,77 -- env -u E2E_PLANT_FAILURE -u FROB_STORY_EXIT \
     FROB_STORY_ROOT="${STORY_ROOT}" bash "${E2E_REPO_ROOT}/scripts/e2e/${script}"
   e2e_assert_eq "script_exit" "${E2E_LAST_EXIT}" "0"
-  log="${E2E_REPO_ROOT}/target/e2e-logs/${script%.sh}"
+  log="${E2E_LOGS_ROOT:-${E2E_REPO_ROOT}/target/e2e-logs}/${script%.sh}"
   latest="$(cat "${log}/LATEST" 2>/dev/null || true)"
   if [ "${E2E_LAST_EXIT}" != "0" ] || [ -z "${latest}" ]; then
     return 0

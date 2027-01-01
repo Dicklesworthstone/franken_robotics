@@ -149,7 +149,7 @@ principles_main() {
       root="${E2E_WORK_DIR}/plant"
       principles_tree "${root}"
       principles_edit "${root}" "${plant}"
-      e2e_cmd --name "exit_proceeds" -- \
+      e2e_cmd --name "exit_proceeds:${plant}" -- \
         python3 -B -c "${EXIT_PROCEEDS}" "${PRINCIPLES}" check --exit M0 --root "${root}" --json
       exit 0
     fi

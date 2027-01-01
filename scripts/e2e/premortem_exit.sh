@@ -144,6 +144,9 @@ adverse = false
       "a['blocks'] = []" 'print(json.dumps(a))' >"${lenient}"
     chmod +x "${lenient}"
     PREMORTEM="${lenient}"
+    premortem_check "read_unanswered" "${root}"
+    e2e_assert_eq "one_block:answer-not-required" "${BLOCKS}" "reason-1"
+    exit 0
   fi
   premortem_check "read_unanswered" "${root}"
   e2e_assert_eq "one_block" "${BLOCKS}" "reason-1"

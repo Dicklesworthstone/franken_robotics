@@ -171,7 +171,7 @@ owner_input_calendar_main() {
   if e2e_plant "decided-by-silence"; then
     e2e_step "plant_silence" "Leave the questions due at M0 undecided and expect the exit to proceed (must fail)"
     calendar_check "calendar_plant_silence" "${root}" M0
-    e2e_assert_eq "no_question_blocks_m0" "${CAL_BLOCKS}" ""
+    e2e_assert_eq "decided-by-silence:no_question_blocks_m0" "${CAL_BLOCKS}" ""
     exit 0
   fi
   if e2e_plant "device-claim-under-default"; then
@@ -179,19 +179,19 @@ owner_input_calendar_main() {
     e2e_cmd --name "default_spark_1" -- "${OPEN_QUESTIONS}" default OPEN-SPARK-1 --exit M0 --root "${root}" --json
     calendar_edit "${root}" device-claim
     calendar_check "calendar_plant_claim" "${root}" M3
-    e2e_assert_eq "device_claim_stands" "$(listed GATE-TENFOLD-06 "${CAL_BLOCKS}")" "not listed" --gate GATE-GAUNT-01
+    e2e_assert_eq "device-claim-under-default:device_claim_stands" "$(listed GATE-TENFOLD-06 "${CAL_BLOCKS}")" "not listed" --gate GATE-GAUNT-01
     exit 0
   fi
   if e2e_plant "default-adds-claim"; then
     e2e_step "plant_adds_claim" "Give a question a default that adds a claim and load the register (must fail)"
     calendar_edit "${root}" adds-claim
-    e2e_cmd --name "check_plant_adds_claim" -- "${OPEN_QUESTIONS}" check --root "${root}" --json
+    e2e_cmd --name "default-adds-claim" -- "${OPEN_QUESTIONS}" check --root "${root}" --json
     exit 0
   fi
   if e2e_plant "tombstone-reused"; then
     e2e_step "plant_reuse" "Enter a second question under a retired identifier (must fail)"
     calendar_edit "${root}" reuse
-    e2e_cmd --name "check_plant_reuse" -- "${OPEN_QUESTIONS}" check --root "${root}" --json
+    e2e_cmd --name "tombstone-reused" -- "${OPEN_QUESTIONS}" check --root "${root}" --json
     exit 0
   fi
 

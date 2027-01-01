@@ -1277,7 +1277,7 @@ async function captureOnboard(robotId: string, stream: CrewCamera) {
       }
     })
     .catch((error: Error) => {
-      if (!shuttingDown && view === activeView) fpvReadError = error;
+      if (!shuttingDown && view === activeView && !webglContextLost) fpvReadError = error;
     })
     .finally(() => {
       if (fpvReadPending === pending) fpvReadPending = null;
@@ -1993,6 +1993,7 @@ function rendererOptions() {
     },
     onContextRestored: (renderer: unknown, route: string) => {
       webglContextLost = false;
+      fpvReadError = null;
       contextRebuildWaitMs = CONTEXT_RESTORE_MS;
       fpvPreviewFailed = false;
       nextPreviewAt = 0;
@@ -2010,6 +2011,7 @@ function rendererOptions() {
 function configureView() {
   controls?.dispose();
   controls = new OrbitControls(camera, view.renderer.domElement);
+  controls.enabled = viewMode !== 'eye';
   controls.enableDamping = !reducedMotion.matches;
   controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI / 2.07;
@@ -2022,7 +2024,7 @@ function configureView() {
     glideTargetLook = null;
   });
   controls.addEventListener('end', () => { userOrbiting = false; });
-  controls.update();
+  if (controls.enabled) controls.update();
 
   if (envRenderer !== view.renderer) {
     installEnvironmentMap(view.renderer, view.route);
@@ -2039,16 +2041,25 @@ async function replaceLostRenderer() {
   const position = camera.position.clone(), look = controls?.target.clone();
   try {
     view.dispose();
-    view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, 'webgl2', view.attempts, prepareFixtureMaterials, rendererOptions());
+    const nextView = await createKitchenRenderer($('viewport'), kitchen.scene, camera, 'webgl2', view.attempts, prepareFixtureMaterials, rendererOptions());
+    if (shuttingDown) {
+      nextView.dispose();
+      return;
+    }
+    view = nextView;
     webglContextLost = false;
     fpvReadError = null;
     fpvPreviewFailed = false;
     nextPreviewAt = 0;
     needsResize = true;
     configureView();
-    camera.position.copy(position);
-    if (look) controls?.target.copy(look);
-    controls?.update();
+    if (viewMode !== 'eye') {
+      camera.position.copy(position);
+      if (look) controls?.target.copy(look);
+      controls?.update();
+    } else {
+      updateActiveCamera(0);
+    }
     contextRebuildWaitMs = CONTEXT_RESTORE_MS;
     $('stage-message').hidden = true;
   } catch (error) {
@@ -2233,7 +2244,12 @@ async function renderFrame(now: number) {
     const nextRoute = view.route === 'webgpu' ? 'webgl' : 'webgl2';
     view.dispose();
     try {
-      view = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts, prepareFixtureMaterials, rendererOptions());
+      const nextView = await createKitchenRenderer($('viewport'), kitchen.scene, camera, nextRoute, attempts, prepareFixtureMaterials, rendererOptions());
+      if (shuttingDown) {
+        nextView.dispose();
+        return;
+      }
+      view = nextView;
       setViewMode('overview');
       configureView();
       showOverview();

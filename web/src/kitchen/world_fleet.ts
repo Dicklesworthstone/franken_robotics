@@ -895,7 +895,7 @@ export class WorldFleet implements WorldPhysics {
       // Figure roll is about the forward axis (URDF x), figure pitch about its right axis (URDF −y).
       rollRate: v[3]!, pitchRate: -v[4]!,
       angles, station, controller,
-      fallen: isFallenPose(q, m.standHeight),
+      fallen: m.damped || isFallenPose(q, m.standHeight),
       bumper: { ...m.bump, sinceSpawn: { ...m.contactHistory } },
       ...(m.torque && { torque: structuredClone(m.torque) }),
       ...(this.options.slipReadback && m.slip && { slip: m.stances.reduce(addStance, { ...m.slip }) }),

@@ -3019,4 +3019,33 @@ describe('meal traffic decisions with a robot', () => {
     }
     expect(downTraffic.current(downDog.id)).toBeUndefined();
   });
+
+  test('MealTraffic.plan and observe hold a down robot in place without evicting an idle peer on its old parking bay', () => {
+    const walk = walkMap();
+    const traffic = new MealTraffic(walk, room.room_width_m, room.room_depth_m);
+    const bay: FloorPoint = [7.4, 8.0];
+    const start: FloorPoint = [7.4, 12.0];
+    const fallen: TrafficAgent = {
+      id: 'optimus-01', kind: 'robot', position: start, yaw: -Math.PI / 2,
+      footprint: [[start[0] - 0.35, start[1] - 0.30], [start[0] + 0.35, start[1] - 0.30],
+        [start[0] + 0.35, start[1] + 0.30], [start[0] - 0.35, start[1] + 0.30]],
+      activity: 'down',
+    };
+    const peer = robotAgent('quad-arm-01', 'quad-arm', bay[0], bay[1], 0, 'idle');
+    traffic.observe(0.16, [fallen, peer]);
+    traffic.plan(peer.id, bay, bay, 0);
+    const plan = traffic.plan(fallen.id, fallen.position, bay, 0);
+    // Positive observable: down robot holds at its lying pose and peer is NOT evicted with make-way.
+    expect(plan.state).toBe('hold');
+    expect(plan.reason).toBe('down');
+    expect(plan.route).toEqual([fallen.position]);
+    expect(traffic.current(peer.id)?.state).not.toBe('make-way');
+    // Planted negative: when optimus-01 is upright ('crossing'), planning onto peer's bay DOES ask idle peer to make way.
+    traffic.observe(0.16, [{...fallen, activity: 'crossing'}, peer]);
+    traffic.plan(fallen.id, fallen.position, [bay[0] + 0.05, bay[1]], 0);
+    expect(traffic.current(peer.id)?.state).toBe('make-way');
+    // Transitioning back to 'down' replaces the live 'go' plan with an immediate 'hold' on observe().
+    traffic.observe(0.16, [fallen, peer]);
+    expect(traffic.current(fallen.id)).toMatchObject({state: 'hold', reason: 'down', route: [fallen.position]});
+  });
 });

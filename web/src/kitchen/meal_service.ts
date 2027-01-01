@@ -1389,7 +1389,7 @@ export class KitchenMealService {
     if (!lot || lot.holder || lot.at !== job.from) return false;
     const tried = this.blockedCarriers.get(assignment.id) ?? new Set<string>();
     const available = crew.some((w) =>
-      w.id !== worker && !tried.has(w.id) &&
+      w.id !== worker && !tried.has(w.id) && !this.down.has(w.id) &&
       w.available !== false && !this.assignments.has(w.id) && this.eligible(w, job)
     );
     if (!available) return false;

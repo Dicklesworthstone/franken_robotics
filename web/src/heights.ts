@@ -8,7 +8,11 @@
 import { chromium } from "playwright-core";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8787";
-const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu"] });
+const browser = await chromium.launch({
+  channel: "chrome",
+  headless: true,
+  args: [...(process.platform === "darwin" ? ["--use-gl=angle", "--use-angle=metal"] : []), "--enable-gpu"],
+});
 const heights: Record<string, number[]> = {};
 for (const [i, [width, height]] of ([[393, 800], [780, 1000], [1440, 900]] as const).entries()) {
   const page = await browser.newPage({ viewport: { width, height } });

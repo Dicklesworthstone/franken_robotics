@@ -13,7 +13,10 @@ const base = new URL(process.argv[2] ?? "http://localhost:8787").origin;
 const browser = await chromium.launch({
   channel: "chrome",
   headless: true,
-  args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist"],
+  args: [
+    ...(process.platform === "darwin" ? ["--use-gl=angle", "--use-angle=metal"] : []),
+    "--enable-gpu", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist",
+  ],
 });
 const errors: string[] = [];
 const watch = (page: Page) => {

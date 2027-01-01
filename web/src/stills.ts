@@ -39,7 +39,10 @@ const base = `http://127.0.0.1:${server.port}`;
 try {
 const browser = await chromium.launch({
   channel: "chrome",
-  args: ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"],
+  args: [
+    ...(process.platform === "darwin" ? ["--use-gl=angle", "--use-angle=metal"] : []),
+    "--enable-gpu", "--ignore-gpu-blocklist",
+  ],
 });
 try {
 

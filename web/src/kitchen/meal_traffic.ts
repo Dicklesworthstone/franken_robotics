@@ -637,6 +637,14 @@ export class MealTraffic {
       t = this.track({id, kind: "person", position: [from[0], from[1]], yaw: 0, footprint: [], activity: "crossing"});
       this.tracks.set(id, t);
     }
+    if (t.agent.activity === "down") {
+      t.goal = [t.agent.position[0], t.agent.position[1]];
+      t.goalYaw = t.agent.yaw;
+      if (t.plan?.state !== "hold" || t.plan.reason !== "down") {
+        this.setPlan(t, "hold", [t.agent.position], null, "down");
+      }
+      return t.plan!;
+    }
     const same = t.plan && t.goal && Math.hypot(t.goal[0] - goal[0], t.goal[1] - goal[1]) < 0.02 && t.goalYaw === goalYaw;
     if (same) return t.plan!;
     t.goal = [goal[0], goal[1]];
@@ -674,6 +682,14 @@ export class MealTraffic {
         t.speed = Math.hypot(v[0], v[1]);
       }
       t.agent = a;
+      if (a.activity === "down") {
+        if (t.plan && (t.plan.state !== "hold" || t.plan.reason !== "down")) {
+          t.goal = [a.position[0], a.position[1]];
+          t.goalYaw = a.yaw;
+          this.setPlan(t, "hold", [a.position], null, "down");
+        }
+        continue;
+      }
       // The arm and its load can reach a parked cook beside the drive waypoint.
       // Use the controller's actual aisle when their fitted footprints come together.
       if (a.drivenRoute && t.plan?.state === "go" && a.carrying_kg &&

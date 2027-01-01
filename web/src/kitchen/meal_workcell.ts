@@ -2680,6 +2680,18 @@ export class MealWorkcell {
   }
   private direct(worker: MealWorker, assignment: MealAssignment | undefined) {
     const b = this.batch!, ctrl = this.options.controller;
+    if (this.fallenS.has(worker.id) || b.down.has(worker.id)) {
+      const key = "down";
+      if (this.routes.get(worker.id) !== key) {
+        this.routes.set(worker.id, key);
+        const robot = ctrl.robots.find(r => r.id === worker.id);
+        if (robot) {
+          ctrl.setTaskPath(worker.id, [[worker.position[0], worker.position[1], 0]], "Down",
+            { yaw: robot.yaw_rad, toleranceM: 0.05 });
+        }
+      }
+      return;
+    }
     if (worker.archetype === "mobile-manipulator" && assignment?.id === "water") {
       const mobile = ctrl.robots.find(r => r.id === worker.id)!;
       const filler = this.props.pastaFiller, plan = filler.mobilePlan(worker.id, this.stations.pasta);

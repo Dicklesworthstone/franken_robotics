@@ -139,6 +139,13 @@ export class PatrolTraffic {
     this.promoted.clear();
   }
 
+  /** Drop cached route, stall timer, and priority promotion for a robot whose body was removed or replaced. */
+  forget(id: string) {
+    this.plans.delete(id);
+    this.progress.delete(id);
+    this.promoted.delete(id);
+  }
+
   /** Renew the oldest route. At most one search a tick keeps the frame time even. */
   update(now: number, room: Room, movers: readonly PatrolMover[]) {
     if (room.key !== this.roomKey) {
@@ -150,8 +157,13 @@ export class PatrolTraffic {
       this.fits.clear();
       this.plans.clear();
     }
-    for (const id of this.plans.keys()) if (!movers.some(m => m.id === id)) this.plans.delete(id);
+    const active = new Set(movers.map(m => m.id));
+    for (const id of [...this.plans.keys()]) if (!active.has(id)) this.plans.delete(id);
+    for (const id of [...this.progress.keys()]) if (!active.has(id)) this.progress.delete(id);
+    for (const id of [...this.promoted.keys()]) if (!active.has(id)) this.promoted.delete(id);
     for (const m of movers) {
+      const plan = this.plans.get(m.id);
+      if (plan && plan.goal !== m.goal.join()) this.plans.delete(m.id);
       const p = this.progress.get(m.id);
       const arrived = Math.hypot(m.goal[0] - m.x, m.goal[1] - m.y) < 0.5;
       if (!p || arrived || Math.hypot(m.x - p.x, m.y - p.y) > 0.3) this.progress.set(m.id, {x: m.x, y: m.y, since: now});
@@ -387,7 +399,7 @@ export class PatrolTraffic {
       const score = (left === Infinity ? 1e3 : left) - 0.02 * k;
       if (score < endScore) { endScore = score; end = s; }
       if (state > states[longest]!) longest = s;
-      if (left <= arrived || k >= HORIZON - 4) { through = true; break; }
+      if (left <= arrived || k >= HORIZON - 4) { end = s; through = true; break; }
       const home = atStart(c, dir), x = home ? m.x : (i + 0.5) * CELL, y = home ? m.y : (j + 0.5) * CELL, here = fit(c, dir);
       for (const {i: di, j: dj, heading, turning, n, extra: price} of moves[dir]!) {
         const a = i + di, b = j + dj, still = !di && !dj;

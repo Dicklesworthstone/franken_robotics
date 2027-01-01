@@ -262,3 +262,62 @@ test("a car-like robot that has to go back the way it came drives a turn instead
   }
   expect(route.at(-1)!.y).toBeLessThan(2.2);
 });
+
+test("PatrolTraffic.search returns the full-horizon escape rather than an earlier dead-end closer to the goal", () => {
+  // Single-lane hallway 1.2 m wide so A* reaches k >= HORIZON - 4 inside the search budget while backing away from the goal.
+  const lane = {
+    width: 6,
+    depth: 14,
+    key: "single-lane",
+    boxes: [
+      {min_m: [0, 0, 0], max_m: [2.4, 14, 2]},
+      {min_m: [3.6, 0, 0], max_m: [6, 14, 2]},
+    ],
+  };
+  const traffic = new PatrolTraffic();
+  const slowA = mover("a-cart", "tracked", 7.5, 1.0, {speed: 0.25});
+  const yieldB = mover("b-dog", "legged", 5.0, 12.5, {length: 0.53, width: 0.25, speed: 1.0});
+  traffic.update(0, lane, [slowA, yieldB]);
+  traffic.update(0.03, lane, [slowA, yieldB]);
+  const routeB = traffic.timed("b-dog");
+  // Positive observable: yieldB gets the full-horizon escape backing south out of slowA's way instead of a short dead-end north into slowA.
+  expect(routeB.length).toBeGreaterThanOrEqual(130);
+  expect(routeB.at(-1)!.y).toBeLessThan(3.0);
+  expect(Math.max(...routeB.map(p => p.y))).toBeLessThanOrEqual(5.2);
+  // Planted negative: without slowA blocking the hallway, yieldB drives north to its goal directly.
+  const free = new PatrolTraffic();
+  free.update(0, lane, [yieldB]);
+  expect(free.timed("b-dog").at(-1)!.y).toBeGreaterThan(12.0);
+});
+
+test("wet_skid restart, archetype swap, and robot removal invalidate stale PatrolTraffic plans and promotions", () => {
+  const fleet = new CommissaryFleetController(map, "patrol", undefined, false);
+  fleet.routePatrolTraffic();
+  fleet.setScenario("wet_skid");
+  for (let i = 0; i < 60; i++) fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+  const tugBefore = fleet.snapshot().robots.find(r => r.id === "ackermann-tug-01")!;
+  expect(tugBefore.pose_blender_m.y).toBeGreaterThan(7.0);
+  const traffic = (fleet as unknown as { traffic: PatrolTraffic }).traffic;
+  // Restart wet_skid: robots teleport back to lane starts with identical goals; stale plans must clear immediately.
+  fleet.setScenario("wet_skid");
+  expect(traffic.timed("ackermann-tug-01")).toHaveLength(0);
+  fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+  expect(traffic.timed("ackermann-tug-01")[0]!.y).toBeLessThan(6.5);
+  // Swapping an archetype drops its prior plan immediately.
+  for (let i = 0; i < 6; i++) fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+  expect(traffic.timed("omni-courier-01").length).toBeGreaterThan(0);
+  fleet.setRobotArchetype("omni-courier-01", "ackermann");
+  expect(traffic.timed("omni-courier-01")).toHaveLength(0);
+  // Removing a robot drops its cached plan, progress, and promotion entries.
+  const promoted = (traffic as unknown as { promoted: Map<string, number>; progress: Map<string, unknown> });
+  promoted.promoted.set("omni-courier-01", 999);
+  fleet.removeRobot("omni-courier-01");
+  expect(promoted.promoted.has("omni-courier-01")).toBe(false);
+  expect(promoted.progress.has("omni-courier-01")).toBe(false);
+  // Planted negative: selecting the same archetype preserves its live plan.
+  fleet.step(1 / 30, cameraCommand(null, fleet.sim_time_s));
+  const sameCount = traffic.timed("ackermann-tug-01").length;
+  expect(sameCount).toBeGreaterThan(0);
+  fleet.setRobotArchetype("ackermann-tug-01", "ackermann");
+  expect(traffic.timed("ackermann-tug-01")).toHaveLength(sameCount);
+});

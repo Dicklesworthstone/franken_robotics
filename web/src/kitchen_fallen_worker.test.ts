@@ -624,3 +624,104 @@ test.each([
     cell.dispose();
   }
 }, 180000);
+
+test("passBlockedPickup refuses to hand off when the only other eligible worker is in batch.down", () => {
+  const batch = new KitchenMealService(stations, lab, "hybrid", "minestrone");
+  const crew: MealWorker[] = [
+    { id: "chef-prep", role: "cook", position: [7.4, 12.8] },
+    { id: "chef-line", role: "cook", position: [13.5, 7.7] },
+    { id: "optimus-01", role: "humanoid", position: [7.3, 4.2] },
+    { id: "quad-arm-01", role: "arm-dog", position: [7.5, 6.5] },
+  ];
+  batch.assignments.set("chef-prep", { id: "board-setup", worker: "chef-prep", phase: "collect", progress: 0, station: "board" });
+  batch.assignments.set("chef-line", { id: "water", worker: "chef-line", phase: "collect", progress: 0, station: "pasta" });
+  batch.assignments.set("quad-arm-01", { id: "produce", worker: "quad-arm-01", phase: "collect", progress: 1, station: "cooler" });
+  batch.takeOver("optimus-01");
+  // Positive observable: downed optimus-01 does not count as an available replacement even when available is omitted.
+  expect(batch.passBlockedPickup("quad-arm-01", "cooler", crew)).toBe(false);
+  expect(batch.assignments.get("quad-arm-01")?.id).toBe("produce");
+  expect(batch.pickupHandoffs).toHaveLength(0);
+  // Planted negative: once optimus-01 is upright again (removed from down), handoff succeeds.
+  batch.down.delete("optimus-01");
+  expect(batch.passBlockedPickup("quad-arm-01", "cooler", crew)).toBe(true);
+  expect(batch.assignments.has("quad-arm-01")).toBe(false);
+  expect(batch.pickupHandoffs).toHaveLength(1);
+});
+
+test("a damped robot whose controller was removed always reads fallen even if propped above height/tilt thresholds", async () => {
+  const bindings = await import(new URL("world/frob_kitchen_world.js", dir).href);
+  bindings.initSync({ module: await asset("world/frob_kitchen_world_bg.wasm").arrayBuffer() });
+  const fleet = new WorldFleet(bindings, worldRobotModels());
+  try {
+    const dt = 1 / 30;
+    fleet.sync([{ id: "worker-1", archetype: "g1", x: 10, y: 0, yaw: 0 }], []);
+    const rawWorld = (fleet as unknown as { world: { body_q: (id: string) => Float64Array } }).world;
+    const realBodyQ = rawWorld.body_q.bind(rawWorld);
+    let forceLow = true;
+    rawWorld.body_q = (id: string) => {
+      const q = Float64Array.from(realBodyQ(id));
+      if (forceLow && id === "worker-1") q[2] = 0.1;
+      return q;
+    };
+    for (let i = 0; i < 18; i++) fleet.step(dt);
+    expect(fleet.isDamped("worker-1")).toBe(true);
+    // Simulate pelvis propped back above 0.6*standHeight and upright quaternion (e.g. leaning against a worktop).
+    forceLow = false;
+    rawWorld.body_q = (id: string) => {
+      const q = Float64Array.from(realBodyQ(id));
+      if (id === "worker-1") { q[2] = 0.72; q[3] = 1; q[4] = 0; q[5] = 0; q[6] = 0; }
+      return q;
+    };
+    // Positive observable: controllerless damped member still reports fallen: true so crew takeover cannot stall.
+    expect(fleet.read("worker-1")!.fallen).toBe(true);
+    // Planted negative: after reset() restores a live controller, the same upright pose reads fallen: false.
+    fleet.reset();
+    fleet.sync([{ id: "worker-1", archetype: "g1", x: 10, y: 0, yaw: 0 }], []);
+    expect(fleet.isDamped("worker-1")).toBe(false);
+    expect(fleet.read("worker-1")!.fallen).toBe(false);
+  } finally {
+    fleet.dispose();
+  }
+}, 60000);
+
+test("MealWorkcell.direct holds a down robot at its lying pose instead of dispatching idle parking", async () => {
+  const { cell, controller, measured } = await workcell(false);
+  controller.useWorldPhysics(null);
+  const idle = { source: "idle", frame_seq: 0, latency_ms: 0, collision_risk: 0, steering_rad: 0, accel_mps2: 0, speed_mps: 0 } as const;
+  const batch = new KitchenMealService(stations, measured, "prep-relief-supply", "minestrone", "storage");
+  cell.start(batch.mode, batch.menu, batch);
+  try {
+    const optimus = controller.robots.find(r => r.archetype_id === "optimus")!;
+    // Park Optimus in open spine space so planar contact/shield forces are zero, with a distinct waiting bay south.
+    const lies: [number, number, number] = [7.4, 12.0, 0];
+    optimus.pose.t = [...lies];
+    optimus.linear_vel_mps = [0, 0, 0];
+    optimus.angular_vel_rps = [0, 0, 0];
+    batch.down.add(optimus.id);
+    cell["fallenS"].set(optimus.id, 60);
+    cell["waiting"].set(optimus.id, [7.4, 8.0]);
+    let packet = controller.snapshot();
+    // Positive observable: without overwriting optimus.pose.t, it stays parked at `lies` with mission_leg "Down".
+    for (let i = 0; i < 30; i++) {
+      cell.beforeStep(1 / 30, packet);
+      packet = controller.step(1 / 30, idle);
+      cell.afterStep(packet);
+    }
+    const downPkt = packet.robots.find(r => r.id === optimus.id)!;
+    expect(downPkt.mission_leg).toBe("Down");
+    expect(Math.hypot(downPkt.pose_blender_m.x - lies[0], downPkt.pose_blender_m.y - lies[1])).toBeLessThan(0.02);
+    // Planted negative: once cleared from down/fallenS, direct() resumes routing it away from `lies`.
+    batch.down.delete(optimus.id);
+    cell["fallenS"].delete(optimus.id);
+    for (let i = 0; i < 30; i++) {
+      cell.beforeStep(1 / 30, packet);
+      packet = controller.step(1 / 30, idle);
+      cell.afterStep(packet);
+    }
+    const upPkt = packet.robots.find(r => r.id === optimus.id)!;
+    expect(upPkt.mission_leg).not.toBe("Down");
+    expect(Math.hypot(upPkt.pose_blender_m.x - lies[0], upPkt.pose_blender_m.y - lies[1])).toBeGreaterThan(0.1);
+  } finally {
+    cell.dispose();
+  }
+}, 60000);

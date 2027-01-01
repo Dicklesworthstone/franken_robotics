@@ -1784,6 +1784,7 @@ export class CommissaryFleetController {
     }
     const bounds = rosterBounds(spec, robot.pose.t, robot.yaw_rad, Math.hypot(robot.roll_rad, robot.pitch_rad));
     if (!this.placementClear(bounds, robotId)) throw new Error(`No room for ${spec.name} at ${robotId}'s current pose`);
+    this.traffic?.forget(robotId);
     this.clearWorldHistory(robotId);
     this.clearWorldPose(robot);
     robot.nativeBodyId = undefined;
@@ -1883,6 +1884,7 @@ export class CommissaryFleetController {
     const idx = this.robots.findIndex((r) => r.id === robotId);
     if (idx < 0) throw new Error(`unknown robot ${robotId}`);
     this.robots.splice(idx, 1);
+    this.traffic?.forget(robotId);
     this.clearWorldHistory(robotId);
     this.refreshPatrolClearances();
     if (this.focal_robot === robotId) this.focal_robot = this.robots[0]!.id;
@@ -1924,6 +1926,7 @@ export class CommissaryFleetController {
       this.hazards = { speedrack_aisle: false, combi_door: false, walkin_door: false, wet_floor: true };
       const obs = this.activeObstacles();
       this.worldFleet?.reset();
+      this.traffic?.reset();
       this.clearWorldHistory();
       this.robots.forEach((r, idx) => {
         const fromSouth = idx % 2 === 0;

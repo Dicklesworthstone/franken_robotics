@@ -107,6 +107,10 @@ impl Bank {
         self.motors.is_empty()
     }
 
+    pub(super) fn has_owner(&self, owner: usize) -> bool {
+        self.motors.iter().any(|m| m.owner == owner)
+    }
+
     pub(super) fn predict(&mut self, c: &Compiled, disp: &[f64], h: f64) -> R<()> {
         self.tau.clone_from(&c.tau);
         self.kp.clone_from(&c.kp);

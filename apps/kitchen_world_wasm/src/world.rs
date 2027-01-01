@@ -38,7 +38,7 @@ use fs_mbd::articulated::discrete_metric::{
     ArticulatedIntegrator, CompliantConstraintRow, DiscreteMetricInputs, DiscreteMetricWorkspace,
     step_discrete_metric_from_mass_into,
 };
-use fs_mbd::articulated::tree_sparse::crba_into;
+use fs_mbd::articulated::tree_sparse::{crba_into, crba_into_masked};
 use fs_mbd::articulated::{
     ArticulatedModel, ArticulatedWorkspace, BaseState, JointKind, JointLimitPolicy, JointLimits, JointModel, Kinematics,
     Link, SpatialInertia,
@@ -82,6 +82,14 @@ const LIMIT_ENGAGE: f64 = 0.02;
 /// A contact slipping faster than this [m/s] at the start of a substep has its friction rows aligned with its slip.
 /// Slower, its rows keep FrankenSim's basis: a 1 m/s slide spends its last 15 µm there, a planted foot all of its stance.
 const SLIP_ALIGN_MPS: f64 = 0.01;
+/// Sleep thresholds for a passive damped fallen robot (`kp == 0`, `tau == 0`, no controller, resting on a surface).
+/// Keeps every active, falling, or limb-settling robot awake until its root and all scalar joints stay still
+/// continuously for [`ROBOT_SLEEP_TIME_S`], then freezes its tree via `tree_awake` and wakes it immediately on any
+/// approaching body, moving fixture, command, load change, or grasp.
+const ROBOT_SLEEP_LIN_MPS: f64 = 3e-3;
+const ROBOT_SLEEP_ANG_RPS: f64 = 3e-2;
+const ROBOT_SLEEP_JOINT_RPS: f64 = 5e-2;
+const ROBOT_SLEEP_TIME_S: f64 = 0.4;
 
 /// A world-frame result failed.
 #[derive(Debug)]
@@ -136,9 +144,11 @@ struct Owner {
     excludes: BTreeSet<(usize, usize)>,
     /// Passive spring (door closers): local dof, stiffness [N·m/rad], reference [rad], damping [N·m·s/rad].
     springs: Vec<(usize, f64, f64, f64)>,
-    /// Props only: consecutive still substeps, and whether it sleeps (held by an exact counter-gravity force, with
-    /// none of its contacts in the solve until something moving comes within reach).
+    /// Consecutive still substeps (props) or simulated still time [s] (passive damped robots), and whether the owner
+    /// sleeps (props: exact counter-gravity hold; passive damped robots: masked out via `tree_awake` with none of their
+    /// contacts or joint limits in the solve until something moving comes within reach or commands them).
     still: usize,
+    still_s: f64,
     asleep: bool,
 }
 
@@ -523,6 +533,10 @@ struct SubstepScratch {
     bump_items: Vec<((usize, usize), usize)>,
     /// Per owner, its strongest non-self pair force this substep.
     bump_sub: Vec<f64>,
+    /// Per tree, whether the discrete-metric solver integrates it on this substep (used only when a robot sleeps).
+    tree_awake: Vec<bool>,
+    /// Per owner, whether any of its links had a contact on this substep (gates passive damped robot sleep).
+    owner_has_contact: Vec<bool>,
 }
 
 /// The compiled forest and its state.
@@ -601,19 +615,25 @@ struct Compiled {
     kinematics_ready: bool,
     bias_ready: bool,
     mass_ready: bool,
+    mass_full: bool,
     /// Commands are latched per owner and survive rebuilds.
     servo: Vec<bool>,
 }
 
 impl Compiled {
-    /// Restore contact rows and remove the counter-gravity hold together.
-    fn wake_prop(&mut self, owners: &mut [Owner], oi: usize) {
+    /// Restore contact rows and wake a sleeping owner (clearing a prop's counter-gravity hold and invalidating masked CRBA).
+    fn wake_owner(&mut self, owners: &mut [Owner], oi: usize) {
         let owner = &mut owners[oi];
         if owner.asleep {
             owner.asleep = false;
             owner.still = 0;
-            let vg = self.model.dof_adr(self.owner_link0[oi]).expect("free root");
-            self.tau[vg..vg + 3].fill(0.0);
+            owner.still_s = 0.0;
+            if owner.kind == OwnerKind::Prop {
+                let vg = self.model.dof_adr(self.owner_link0[oi]).expect("free root");
+                self.tau[vg..vg + 3].fill(0.0);
+            }
+            self.mass_ready = false;
+            self.mass_full = false;
         }
     }
 
@@ -646,9 +666,34 @@ impl Compiled {
     }
 
     /// The mass matrix of the present state into the solver workspace's raw mass, unless it holds it already.
-    fn ensure_mass(&mut self) -> R<()> {
+    /// When `full` is false and a passive robot sleeps, computes CRBA only for awake trees (`crba_into_masked`).
+    fn ensure_mass(&mut self, owners: &[Owner], full: bool) -> R<()> {
+        if full {
+            if !self.mass_full {
+                crba_into(&self.model, &self.q, &mut self.art, self.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+                self.mass_ready = true;
+                self.mass_full = true;
+            }
+            return Ok(());
+        }
         if !self.mass_ready {
-            crba_into(&self.model, &self.q, &mut self.art, self.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+            let any_robot_asleep = owners.iter().any(|o| o.kind == OwnerKind::Robot && o.asleep);
+            if any_robot_asleep {
+                let mut mask = vec![true; self.model.tree_count()];
+                for (oi, owner) in owners.iter().enumerate() {
+                    if owner.kind == OwnerKind::Robot && owner.asleep
+                        && let Some(tid) = self.model.tree_id(self.owner_link0[oi])
+                    {
+                        mask[tid] = false;
+                    }
+                }
+                crba_into_masked(&self.model, &self.q, Some(&mask), &mut self.art, self.dm.raw_mass_mut())
+                    .map_err(err("CRBA"))?;
+                self.mass_full = false;
+            } else {
+                crba_into(&self.model, &self.q, &mut self.art, self.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+                self.mass_full = true;
+            }
             self.mass_ready = true;
         }
         Ok(())
@@ -1229,10 +1274,11 @@ impl World {
     }
 
     fn invalidate(&mut self) {
-        // A rebuild starts every prop awake: sleeping holds live in the compiled force arrays.
+        // A rebuild starts every owner awake: sleeping holds live in the compiled force arrays and masks.
         for owner in &mut self.owners {
             owner.asleep = false;
             owner.still = 0;
+            owner.still_s = 0.0;
         }
         if let Some(c) = self.compiled.take() {
             // Carry every owner's state across the rebuild.
@@ -1341,6 +1387,7 @@ impl World {
             excludes: BTreeSet::new(),
             springs: Vec::new(),
             still: 0,
+            still_s: 0.0,
             asleep: false,
         };
         self.self_excludes(&mut owner, &model)?;
@@ -1439,6 +1486,7 @@ impl World {
             excludes: BTreeSet::new(),
             springs: Vec::new(),
             still: 0,
+            still_s: 0.0,
             asleep: false,
         });
         Ok(self.owners.len() - 1)
@@ -1501,6 +1549,7 @@ impl World {
             excludes: BTreeSet::new(),
             springs: vec![(0, closer[0], closed, closer[1])],
             still: 0,
+            still_s: 0.0,
             asleep: false,
         });
         Ok(self.owners.len() - 1)
@@ -1618,6 +1667,7 @@ impl World {
             kinematics_ready: false,
             bias_ready: false,
             mass_ready: false,
+            mass_full: false,
             servo: vec![false; self.owners.len()],
             model,
             link_owner,
@@ -1646,13 +1696,18 @@ impl World {
 
     fn apply_command(&mut self, oi: usize, cmd: &Command) -> R<()> {
         let c = self.compiled.as_mut().ok_or_else(|| WorldError("not compiled".into()))?;
-        // A sleeping prop has just one free joint. Writing even a zero
-        // command over its hold without waking it would drop it through the floor.
+        // A sleeping prop holds its counter-gravity force in `tau`, so ignore an all-zero prop command; a sleeping
+        // passive robot keeps zero `kp`/`tau` (no counter-gravity hold in `tau`), so zero-kp/tau updates refresh `kd`
+        // without waking it, while any non-zero `tau` or `kp` wakes it immediately.
         if self.owners[oi].asleep {
-            if cmd.tau.iter().take(6).all(|&force| force == 0.0) {
-                return Ok(());
+            if self.owners[oi].kind == OwnerKind::Prop {
+                if cmd.tau.iter().take(6).all(|&force| force == 0.0) {
+                    return Ok(());
+                }
+                c.wake_owner(&mut self.owners, oi);
+            } else if cmd.tau.iter().any(|&force| force != 0.0) || cmd.kp.iter().any(|&k| k != 0.0) {
+                c.wake_owner(&mut self.owners, oi);
             }
-            c.wake_prop(&mut self.owners, oi);
         }
         let owner = &self.owners[oi];
         let base = c.owner_link0[oi];
@@ -1700,12 +1755,16 @@ impl World {
         let oi = self.owner_index(id)?;
         let link = self.owners[oi].links.iter().position(|l| l.name() == link_name)
             .ok_or_else(|| WorldError(format!("{id} has no link {link_name}")))?;
+        let had_load = self.loads.iter().any(|l| l.owner == oi && l.link == link);
         self.loads.retain(|l| !(l.owner == oi && l.link == link));
-        if mass.is_finite() && mass > 0.0 && point.iter().all(|x| x.is_finite()) {
+        let adding = mass.is_finite() && mass > 0.0 && point.iter().all(|x| x.is_finite());
+        if adding || had_load {
             if let Some(c) = &mut self.compiled {
-                c.wake_prop(&mut self.owners, oi);
+                c.wake_owner(&mut self.owners, oi);
             }
-            self.loads.push(LinkLoad { owner: oi, link, point, mass });
+            if adding {
+                self.loads.push(LinkLoad { owner: oi, link, point, mass });
+            }
         }
         Ok(())
     }
@@ -1758,7 +1817,8 @@ impl World {
         let owner_link = c.owner_link0[ro] + li;
         let prop_link = c.owner_link0[po];
         self.grasps.retain(|g| g.prop_link != prop_link);
-        c.wake_prop(&mut self.owners, po);
+        c.wake_owner(&mut self.owners, ro);
+        c.wake_owner(&mut self.owners, po);
         if on {
             let kin = forward_kinematics_into(&c.model, BaseState::stationary(Se3::identity()), &c.q, &c.v, &mut c.art)
                 .map_err(err("FK"))?;
@@ -2052,7 +2112,7 @@ impl World {
 
         let SubstepScratch {
             geom_pose, order, keys, sweep, candidates, normal_force, disp_passive, disp_act, applied, load_touched,
-            index_of_row, cull_order, cull_keep, bump_items, bump_sub,
+            index_of_row, cull_order, cull_keep, bump_items, bump_sub, tree_awake, owner_has_contact,
         } = &mut self.bufs;
         // Posed colliders of every moving geom: link pose times the geom's local pose, as matrices (a validated SE(3)
         // compose per geom per substep was the world step's largest single cost).
@@ -2082,7 +2142,7 @@ impl World {
                 }
                 let reach = c.geoms[gi].1.radius + MARGIN_MIN + 1.5 * h * m.speed_bound;
                 if m.near(local_point(&m.pivot, pose.1), reach) {
-                    c.wake_prop(&mut self.owners, owner);
+                    c.wake_owner(&mut self.owners, owner);
                 }
             }
         }
@@ -2154,13 +2214,72 @@ impl World {
                 }
             }
         }
-        // A sleeping prop within reach of a moving body wakes (its rows join from this substep on).
+        // A sleeping body within reach of a moving body wakes (its rows join from this substep on).
         if wake {
+            let mut woke_any = false;
             for &(a, b) in candidates.iter() {
                 let (oa, ob) = (c.geoms[a].0, c.geoms[b].0);
                 if self.owners[oa].asleep != self.owners[ob].asleep {
                     let sleeper = if self.owners[oa].asleep { oa } else { ob };
-                    c.wake_prop(&mut self.owners, sleeper);
+                    c.wake_owner(&mut self.owners, sleeper);
+                    woke_any = true;
+                }
+            }
+            if woke_any {
+                // Propagate wakes across touching sleepers (e.g., a sleeping prop resting on a sleeping fallen robot)
+                // and re-emit all broad-phase pairs skipped while both sides were asleep in the sweep above.
+                loop {
+                    let mut chained = false;
+                    for (k, a) in sweep.iter().enumerate() {
+                        if !a.asleep {
+                            continue;
+                        }
+                        let a_awake = !self.owners[a.owner].asleep;
+                        let reach = a.pos[0] + a.radius + half_margin(a.geom) + hm_max - MARGIN_MAX + 1e-9;
+                        for b in &sweep[k + 1..] {
+                            if b.key > reach {
+                                break;
+                            }
+                            if !b.asleep || a.owner == b.owner {
+                                continue;
+                            }
+                            let b_awake = !self.owners[b.owner].asleep;
+                            if a_awake == b_awake {
+                                continue;
+                            }
+                            let margin = (MARGIN_MIN + 1.5 * h * (a.speed + b.speed)).min(MARGIN_MAX);
+                            if norm(sub(a.pos, b.pos)) <= a.radius + b.radius + margin {
+                                let sleeper = if a_awake { b.owner } else { a.owner };
+                                c.wake_owner(&mut self.owners, sleeper);
+                                chained = true;
+                            }
+                        }
+                    }
+                    if !chained {
+                        break;
+                    }
+                }
+                for (k, a) in sweep.iter().enumerate() {
+                    if !a.asleep || self.owners[a.owner].asleep {
+                        continue;
+                    }
+                    let reach = a.pos[0] + a.radius + half_margin(a.geom) + hm_max - MARGIN_MAX + 1e-9;
+                    let self_row = c.self_pairs[a.owner].as_ref().map(|(n, ok)| &ok[a.local * n..(a.local + 1) * n]);
+                    for b in &sweep[k + 1..] {
+                        if b.key > reach {
+                            break;
+                        }
+                        if !b.asleep || self.owners[b.owner].asleep {
+                            continue;
+                        }
+                        if a.owner == b.owner && !self_row.is_some_and(|row| row[b.local]) {
+                            continue;
+                        }
+                        let margin = (MARGIN_MIN + 1.5 * h * (a.speed + b.speed)).min(MARGIN_MAX);
+                        if norm(sub(a.pos, b.pos)) <= a.radius + b.radius + margin {
+                            candidates.push((a.geom, b.geom));
+                        }
+                    }
                 }
             }
         }
@@ -2514,6 +2633,9 @@ impl World {
         };
         // Joint limits.
         for (li, l) in c.model.links().iter().enumerate() {
+            if self.owners[c.link_owner[li]].asleep {
+                continue;
+            }
             let (Some(lim), Some(qa), Some(d), true) = (l.joint().limits(), c.model.qpos_adr(li), c.model.dof_adr(li), l.joint().is_scalar()) else { continue };
             let q = c.q[qa];
             for (dist, sign) in [(q - lim.lower(), 1.0), (lim.upper() - q, -1.0)] {
@@ -2528,6 +2650,9 @@ impl World {
         }
         // Drive speed limits, inside the solve so every body coupled to the joint sees them.
         for (li, l) in c.model.links().iter().enumerate() {
+            if self.owners[c.link_owner[li]].asleep {
+                continue;
+            }
             let (Some(lim), Some(d), true) = (l.joint().limits(), c.model.dof_adr(li), l.joint().is_scalar()) else { continue };
             let (vmax, v) = (lim.velocity(), c.v[d]);
             if v.abs() > 0.5 * vmax {
@@ -2620,6 +2745,21 @@ impl World {
                 Self::point_jacobian(&c.model, &c.poses, g, p, gu, load.mass * gn, applied, touched);
             }
         }
+        let any_robot_asleep = self.owners.iter().any(|o| o.kind == OwnerKind::Robot && o.asleep);
+        let tree_awake_slice = if any_robot_asleep {
+            tree_awake.clear();
+            tree_awake.resize(c.model.tree_count(), true);
+            for (oi, owner) in self.owners.iter().enumerate() {
+                if owner.kind == OwnerKind::Robot && owner.asleep
+                    && let Some(tid) = c.model.tree_id(c.owner_link0[oi])
+                {
+                    tree_awake[tid] = false;
+                }
+            }
+            Some(tree_awake.as_slice())
+        } else {
+            None
+        };
         // The mass matrix depends on the configuration only: one CRBA serves both passes, and the controllers before
         // them (again only if a pass has to grow the workspace, which starts empty).
         for pass in first_pass..2 {
@@ -2691,7 +2831,7 @@ impl World {
                 act_damping: if driven { &self.drives.kd } else { &c.kd },
                 cross_couplings: &[],
                 constraints: &constraint_rows,
-                tree_awake: None,
+                tree_awake: tree_awake_slice,
                 refsafe_enabled: true,
                 constraint_tolerance: CONSTRAINT_TOL,
             };
@@ -2703,10 +2843,18 @@ impl World {
                 c.dm = DiscreteMetricWorkspace::new(&c.model, rows.next_power_of_two().clamp(ROW_START, ROW_CAP))
                     .map_err(err("workspace"))?;
                 c.mass_ready = false;
+                c.mass_full = false;
             }
             // (`Compiled::ensure_mass`, written out: `inputs` borrows other fields of `c`.)
             if !c.mass_ready {
-                crba_into(&c.model, &c.q, &mut c.art, c.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+                if let Some(mask) = tree_awake_slice {
+                    crba_into_masked(&c.model, &c.q, Some(mask), &mut c.art, c.dm.raw_mass_mut())
+                        .map_err(err("CRBA"))?;
+                    c.mass_full = false;
+                } else {
+                    crba_into(&c.model, &c.q, &mut c.art, c.dm.raw_mass_mut()).map_err(err("CRBA"))?;
+                    c.mass_full = true;
+                }
                 c.mass_ready = true;
             }
             step_discrete_metric_from_mass_into(&c.model, &c.q, &c.v, &inputs, &mut c.dm, &mut c.qn, &mut c.vn)
@@ -2838,31 +2986,69 @@ impl World {
                 }
             }
         }
+        owner_has_contact.clear();
+        owner_has_contact.resize(self.owners.len(), false);
+        for &(la, lb) in &self.contact_links {
+            if let Some(a) = la {
+                owner_has_contact[c.link_owner[a]] = true;
+            }
+            if let Some(b) = lb {
+                owner_has_contact[c.link_owner[b]] = true;
+            }
+        }
         for (oi, owner) in self.owners.iter_mut().enumerate() {
-            if owner.kind != OwnerKind::Prop || owner.asleep {
+            if owner.asleep {
                 continue;
             }
-            let vg = c.model.dof_adr(c.owner_link0[oi]).expect("free root");
-            let lin = norm([c.vn[vg], c.vn[vg + 1], c.vn[vg + 2]]);
-            let ang = norm([c.vn[vg + 3], c.vn[vg + 4], c.vn[vg + 5]]);
-            let held = self.grasps.iter().any(|g| g.prop_link == c.owner_link0[oi]);
-            // The hold replaces the free joint's applied force. Never let it
-            // mask a latched command or omit the support of an external load.
-            let driven = c.tau[vg..vg + 6].iter().any(|&force| force != 0.0)
-                || self.loads.iter().any(|load| load.owner == oi);
-            owner.still = if lin < 2e-3 && ang < 2e-2 && !held && !driven {
-                owner.still + 1
-            } else {
-                0
-            };
-            if owner.still >= 50 {
-                // Asleep: at rest, held in place by exactly its weight's opposite (free-joint linear dofs are world).
-                owner.asleep = true;
-                let m: f64 = owner.links.iter().map(|l| l.inertia().mass()).sum();
-                c.vn[vg..vg + 6].fill(0.0);
-                for k in 0..3 {
-                    c.tau[vg + k] = -m * self.gravity[k];
+            match owner.kind {
+                OwnerKind::Prop => {
+                    let vg = c.model.dof_adr(c.owner_link0[oi]).expect("free root");
+                    let lin = norm([c.vn[vg], c.vn[vg + 1], c.vn[vg + 2]]);
+                    let ang = norm([c.vn[vg + 3], c.vn[vg + 4], c.vn[vg + 5]]);
+                    let held = self.grasps.iter().any(|g| g.prop_link == c.owner_link0[oi]);
+                    // The hold replaces the free joint's applied force. Never let it
+                    // mask a latched command or omit the support of an external load.
+                    let driven = c.tau[vg..vg + 6].iter().any(|&force| force != 0.0)
+                        || self.loads.iter().any(|load| load.owner == oi);
+                    owner.still = if lin < 2e-3 && ang < 2e-2 && !held && !driven {
+                        owner.still + 1
+                    } else {
+                        0
+                    };
+                    if owner.still >= 50 {
+                        // Asleep: at rest, held in place by exactly its weight's opposite (free-joint linear dofs are world).
+                        owner.asleep = true;
+                        let m: f64 = owner.links.iter().map(|l| l.inertia().mass()).sum();
+                        c.vn[vg..vg + 6].fill(0.0);
+                        for k in 0..3 {
+                            c.tau[vg + k] = -m * self.gravity[k];
+                        }
+                    }
                 }
+                OwnerKind::Robot => {
+                    let base = c.owner_link0[oi];
+                    let end = base + owner.links.len();
+                    let Some(vg) = c.model.dof_adr(base) else { continue };
+                    if c.model.links()[base].joint().dof_count() != 6 {
+                        continue;
+                    }
+                    let owner_nv: usize = (base..end).map(|g| c.model.links()[g].joint().dof_count()).sum();
+                    let dofs = vg..vg + owner_nv;
+                    let passive = !self.drives.has_owner(oi)
+                        && !self.grasps.iter().any(|g| (base..end).contains(&g.owner_link) || (base..end).contains(&g.prop_link))
+                        && dofs.clone().all(|d| c.kp[d] == 0.0 && c.tau[d] == 0.0 && c.pk[d] == 0.0);
+                    let still = passive
+                        && owner_has_contact[oi]
+                        && norm([c.vn[vg], c.vn[vg + 1], c.vn[vg + 2]]) < ROBOT_SLEEP_LIN_MPS
+                        && norm([c.vn[vg + 3], c.vn[vg + 4], c.vn[vg + 5]]) < ROBOT_SLEEP_ANG_RPS
+                        && (vg + 6..vg + owner_nv).all(|d| c.vn[d].abs() < ROBOT_SLEEP_JOINT_RPS);
+                    owner.still_s = if still { owner.still_s + h } else { 0.0 };
+                    if owner.still_s + 1e-12 >= ROBOT_SLEEP_TIME_S {
+                        owner.asleep = true;
+                        c.vn[dofs].fill(0.0);
+                    }
+                }
+                OwnerKind::Door => {}
             }
         }
         self.prev_normals.clear();
@@ -2875,6 +3061,7 @@ impl World {
         c.kinematics_ready = false;
         c.bias_ready = false;
         c.mass_ready = false;
+        c.mass_full = false;
         // Last-resort guard: FrankenSim's kinematics refuse a joint beyond its velocity limit; the speed rows above keep
         // the solve inside it, so this only trims rounding.
         for (li, l) in c.model.links().iter().enumerate() {
@@ -3060,6 +3247,11 @@ impl World {
         Ok(self.compiled.as_ref().expect("compiled").model.links().iter().map(|l| l.name().to_owned()).collect())
     }
 
+    /// Whether an owner (`Prop` or passive damped `Robot`) is currently asleep.
+    pub fn is_asleep(&self, id: &str) -> R<bool> {
+        Ok(self.owners[self.owner_index(id)?].asleep)
+    }
+
     /// An owner's local configuration and velocity (root free joint first).
     pub fn owner_state(&mut self, id: &str) -> R<(Vec<f64>, Vec<f64>)> {
         let (mut q, mut v) = (Vec::new(), Vec::new());
@@ -3104,7 +3296,7 @@ impl World {
         let c = self.compiled.as_mut().expect("compiled");
         c.ensure_kinematics()?;
         c.ensure_bias(gravity)?;
-        c.ensure_mass()?;
+        c.ensure_mass(&self.owners, self.owners[oi].asleep)?;
         let links = c.owner_link0[oi]..c.owner_link0[oi] + self.owners[oi].links.len();
         // Its dofs follow one another in its links' order.
         let first = links.clone().find_map(|g| c.model.dof_adr(g)).ok_or_else(|| WorldError(format!("{id} has no dofs")))?;

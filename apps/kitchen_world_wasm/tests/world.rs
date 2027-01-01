@@ -304,3 +304,125 @@ fn three_robots_and_ten_props_cost() {
     println!("3 robots + 10 pans, warm friction bounds (1 solve): {wall:.3} s wall per simulated second ({} contacts)", w.contacts().len());
     assert_eq!(w.narrowphase_errors().0, 0, "{:?}", w.narrowphase_errors().1);
 }
+
+#[test]
+fn a_passive_damped_fallen_robot_sleeps_holds_pose_and_wakes_on_collision_or_command() {
+    let mut w = world();
+    // Place an active standing robot away from the fallen one: active servos must never sleep.
+    robot(&mut w, "active", "quad-arm", 3.0, 0.0);
+    hold_pose(&mut w, "active");
+
+    // Place a second robot tipped onto its side with passive viscous damping (kp = 0, tau = 0, kd > 0),
+    // matching `world_fleet.ts::dampMember` after a sustained fall.
+    let xml = std::fs::read_to_string(format!("{}/tests/fixtures/quad-arm.urdf", env!("CARGO_MANIFEST_DIR"))).expect("urdf");
+    let json = std::fs::read_to_string(format!("{}/tests/fixtures/quad-arm.hulls.json", env!("CARGO_MANIFEST_DIR"))).expect("hulls");
+    let side_q = [std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0, 0.0];
+    w.add_robot_urdf("fallen", &xml, &hulls(&json), [0.0, 0.0, 0.45], side_q, 0.9).expect("import fallen");
+    let (q0, v0) = w.owner_state("fallen").expect("state");
+    let zeros = vec![0.0; v0.len()];
+    let kd: Vec<f64> = (0..v0.len()).map(|i| if i < 6 { 0.0 } else { 8.0 }).collect();
+    w.set_feedforward("fallen", &zeros).expect("zero tau");
+    w.set_joint_targets("fallen", &q0, &zeros, &kd).expect("passive damping");
+
+    // Place a heavy ram box 1.5 m away from the start so we can launch it via feedforward without calling
+    // `set_owner_velocity` (which rebuilds the world and wakes every owner).
+    let box_h = [0.25, 0.25, 0.25];
+    w.add_prop("ram", 25.0, [0.0; 3], box_inertia(25.0, box_h), Shape::Prim(ColliderShape::Box { half_extents: box_h }),
+        [-1.8, 0.0, 0.26], UP, 0.1).expect("ram");
+
+    // Let the fallen robot hit the floor and damp to rest.
+    let mut slept_at = None;
+    for k in 0..4000 {
+        w.step(H).expect("step");
+        if w.is_asleep("fallen").unwrap() {
+            slept_at = Some((k + 1) as f64 * H);
+            break;
+        }
+    }
+    assert!(slept_at.is_some(), "passive damped fallen robot should sleep once settled on the floor");
+    assert!(!w.is_asleep("active").unwrap(), "active controlled robot must never sleep");
+
+    // While asleep, the fallen robot contributes zero contacts and holds exact qpos with zero velocity.
+    let fallen_links = w.owner_links("fallen").unwrap();
+    let (q_sleep, _) = w.owner_state("fallen").unwrap();
+    w.step(0.5).expect("step while asleep");
+    assert!(w.is_asleep("fallen").unwrap(), "fallen robot remains asleep undisturbed");
+    assert!(!w.is_asleep("active").unwrap(), "active robot stays awake");
+    let fallen_contacts = w
+        .contacts()
+        .iter()
+        .filter(|c| {
+            (c.link_a >= 0 && fallen_links.contains(&(c.link_a as usize)))
+                || (c.link_b >= 0 && fallen_links.contains(&(c.link_b as usize)))
+        })
+        .count();
+    assert_eq!(fallen_contacts, 0, "sleeping fallen robot must emit no contact rows");
+    let (q_after, v_after) = w.owner_state("fallen").unwrap();
+    assert_eq!(q_after, q_sleep, "sleeping robot configuration must stay exact");
+    assert!(v_after.iter().all(|&x| x == 0.0), "sleeping robot velocities must stay zero");
+
+    // Negative control: launching `ram` via feedforward wakes ONLY `ram`; `fallen` stays asleep until `ram` enters
+    // broad-phase reach, then wakes from the collision and absorbs real momentum.
+    w.set_feedforward("ram", &[350.0, 0.0, 0.0, 0.0, 0.0, 0.0]).expect("push ram");
+    assert!(w.is_asleep("fallen").unwrap(), "commanding another owner must not wake fallen robot");
+    let mut still_asleep_while_far = false;
+    let mut woke_on_impact = false;
+    let mut peak_speed = 0.0f64;
+    for k in 0..450 {
+        w.step(H).expect("impact step");
+        if k == 5 {
+            still_asleep_while_far = w.is_asleep("fallen").unwrap();
+        }
+        if !w.is_asleep("fallen").unwrap() {
+            woke_on_impact = true;
+            let (_, vf) = w.owner_state("fallen").unwrap();
+            let spd = (vf[0] * vf[0] + vf[1] * vf[1] + vf[2] * vf[2]).sqrt();
+            peak_speed = peak_speed.max(spd);
+        }
+        if k == 120 {
+            w.set_feedforward("ram", &[0.0; 6]).expect("coast ram");
+        }
+    }
+    assert!(still_asleep_while_far, "fallen robot must stay asleep while ram is still far away");
+    assert!(woke_on_impact, "approaching/colliding body must wake sleeping fallen robot");
+    assert!(peak_speed > 0.05, "impact must transfer real momentum to woken fallen robot, got peak_speed={peak_speed}");
+
+    // Negative control: applying active stiffness (kp > 0) or link load wakes a sleeping robot immediately.
+    for _ in 0..3000 {
+        w.step(H).expect("post-impact settle");
+        if w.is_asleep("fallen").unwrap() {
+            break;
+        }
+    }
+    assert!(w.is_asleep("fallen").unwrap(), "fallen robot returns to sleep after impact settles");
+    let (q_now, _) = w.owner_state("fallen").unwrap();
+    let kp_wake: Vec<f64> = (0..v0.len()).map(|i| if i < 6 { 0.0 } else { 10.0 }).collect();
+    w.set_joint_targets("fallen", &q_now, &kp_wake, &kd).expect("wake via kp");
+    assert!(!w.is_asleep("fallen").unwrap(), "non-zero kp command must wake sleeping robot");
+    // Return to passive damping, let sleep again, and confirm set_link_load add + remove both wake it.
+    w.set_joint_targets("fallen", &q_now, &zeros, &kd).expect("back to passive");
+    for _ in 0..400 {
+        w.step(H).expect("re-settle 2");
+        if w.is_asleep("fallen").unwrap() {
+            break;
+        }
+    }
+    assert!(w.is_asleep("fallen").unwrap(), "fallen robot sleeps again once passive");
+    let root_link = w.link_names().unwrap()[w.owner_links("fallen").unwrap().start]
+        .split_once('/')
+        .unwrap()
+        .1
+        .to_owned();
+    w.set_link_load("fallen", &root_link, [0.0, 0.0, 0.0], 2.0).expect("add load");
+    assert!(!w.is_asleep("fallen").unwrap(), "adding a link load must wake sleeping robot");
+    for _ in 0..400 {
+        w.step(H).expect("settle with load");
+        if w.is_asleep("fallen").unwrap() {
+            break;
+        }
+    }
+    assert!(w.is_asleep("fallen").unwrap(), "fallen robot with constant static load sleeps once motionless");
+    w.set_link_load("fallen", &root_link, [0.0, 0.0, 0.0], 0.0).expect("remove load");
+    assert!(!w.is_asleep("fallen").unwrap(), "removing a link load must wake sleeping robot");
+    assert_eq!(w.narrowphase_errors().0, 0, "{:?}", w.narrowphase_errors().1);
+}
